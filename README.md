@@ -2,7 +2,7 @@
 
 [![Node.js Version](https://img.shields.io/badge/Node.js-v18%2B-green.svg)](https://nodejs.org/)
 [![Database](https://img.shields.io/badge/Database-MySQL%20%7C%20SQLite%20Fallback-blue.svg)](https://www.mysql.com/)
-[![Tests](https://img.shields.io/badge/Test%20Suite-54%2F54%20Passing-brightgreen.svg)](backend/test_suite.js)
+[![Tests](https://img.shields.io/badge/Test%20Suite-60%2F60%20Passing-brightgreen.svg)](backend/test_suite.js)
 [![Quality Architecture](https://img.shields.io/badge/TQM%20Q09-Defect%20Prevention%20Hardened-orange.svg)](backend/validator.js)
 [![Version](https://img.shields.io/badge/Release-v2.5.1-purple.svg)](package.json)
 
@@ -44,9 +44,17 @@ A modern, full-stack **Multi-Library Management System** built with **vanilla Ja
 * **Zero-Config Persistent SQLite Fallback:** If MySQL is offline (e.g. `ECONNREFUSED` on port 3306), the system automatically falls back to an embedded relational SQLite engine (`backend/hs_library.db`) with zero downtime and complete feature parity.
 * **Database Health Monitoring:** Real-time health check reporting connection status and database integrity (`PRAGMA integrity_check`).
 
-### 6. 📊 TQM Q09 Defect Tracking & Audit Dashboard
+### 6. 📊 TQM Q09 Defect Tracking, Audit Trail & Review 1–4 Artifacts
 * **Built-in Quality Telemetry:** Track, report, filter, and resolve bugs directly within the library admin console.
 * **Sensitive Log Sanitization:** Automatic scrubbing of passwords, authorization tokens, and API keys from error telemetry to prevent credential leakage.
+
+---
+
+### 7. 📁 TQM Review 1–4 Deliverables
+* **Presentation:** [`HS_Library_Project_Review_1_to_4.pptx`](HS_Library_Project_Review_1_to_4.pptx)
+* **Stakeholder Sheet:** [`HS_Library_Stakeholder_Sheet.xlsx`](HS_Library_Stakeholder_Sheet.xlsx)
+* **FMEA (Module & Process Risk Mapping + RPN):** [`HS_Library_FMEA_RPN.xlsx`](HS_Library_FMEA_RPN.xlsx)
+* **House of Quality (QFD Matrix):** [`HS_Library_House_of_Quality.xlsx`](HS_Library_House_of_Quality.xlsx)
 
 ---
 
@@ -62,7 +70,7 @@ HS-Library-Management-System/
 │   ├── logger.js            # Structured logger with credential redaction
 │   ├── schema.sql           # Complete MySQL DDL relational database schema
 │   ├── server.js            # Express API server (authentication, books, circulation, reports)
-│   ├── test_suite.js        # Comprehensive Node test runner (54 automated tests)
+│   ├── test_suite.js        # Comprehensive Node test runner (60 automated tests)
 │   ├── test_api.js          # API endpoint sanity tests
 │   ├── test_multilib.js     # Multi-library isolation verification
 │   ├── validator.js         # Poka-Yoke validators (ISBN checksums, Title case, Phone)
@@ -134,7 +142,7 @@ Or open [`index.html`](index.html) directly in any modern web browser.
 
 ## 🧪 Automated Testing
 
-The repository includes a comprehensive, zero-dependency automated test runner executing 54 unit and integration tests across 8 test suites:
+The repository includes a comprehensive, zero-dependency automated test runner executing 60 unit and integration tests across 9 test suites:
 
 ```bash
 npm test
@@ -149,6 +157,7 @@ npm test
 6. **Search & Category Filtering:** Multi-field real-time catalog queries.
 7. **Bug Tracker Module (TQM Q09):** Defect reporting, status updates, severity categorization.
 8. **Quality Dashboard & Transaction Safety:** Atomic rollbacks and credential-scrubbed telemetry.
+9. **Audit Logs & System Governance:** Action tracking, stats breakdown, and multi-library audit isolation.
 
 ---
 
