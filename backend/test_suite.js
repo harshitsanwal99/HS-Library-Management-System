@@ -16,6 +16,17 @@
  * 8. Transaction Safety & Quality Dashboard Metrics
  */
 
+const path = require('path');
+const fs = require('fs');
+const TEST_DB_PATH = path.join(__dirname, 'hs_library_test.db');
+for (const ext of ['', '-wal', '-shm']) {
+    if (fs.existsSync(TEST_DB_PATH + ext)) {
+        try { fs.unlinkSync(TEST_DB_PATH + ext); } catch (_) {}
+    }
+}
+process.env.FORCE_SQLITE = 'true';
+process.env.SQLITE_PATH = TEST_DB_PATH;
+
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('http');
@@ -150,9 +161,15 @@ after(async () => {
         console.error('[Test Suite] Failed to record test run in db:', err);
     }
 
-    // Close ephemeral server
+    // Close ephemeral server & clean up isolated test database
     if (server) {
         server.close();
+    }
+    await db.closeDatabase();
+    for (const ext of ['', '-wal', '-shm']) {
+        if (fs.existsSync(TEST_DB_PATH + ext)) {
+            try { fs.unlinkSync(TEST_DB_PATH + ext); } catch (_) {}
+        }
     }
 });
 
@@ -950,5 +967,297 @@ describe('9. Audit Logs & System Governance', () => {
         const rows = await db.query('SELECT COUNT(*) as count FROM libraries WHERE id = ? OR ? IS NULL', [libraryIdA, undefined]);
         assert.ok(Array.isArray(rows));
         assert.ok(rows[0].count >= 1);
+    });
+});
+
+// =====================================================================
+// 10. RBAC, MULTI-COPY CATALOG, RESERVATIONS, RENEWALS & FINES
+// =====================================================================
+describe('10. RBAC, Multi-Copy Catalog, Reservations, Renewals & Fines', () => {
+    let studentToken = null;
+    let studentRefId = null;
+    let multiBookId = null;
+    let resId = null;
+    let overdueIssueId = null;
+    let fineId = null;
+
+    it('should list active registered libraries on /api/auth/libraries', async () => {
+        const res = await request('/api/auth/libraries');
+        assert.equal(res.status, 200);
+        assert.ok(Array.isArray(res.data.libraries));
+        assert.ok(res.data.libraries.some(l => l.id === libraryIdA));
+    });
+
+    it('should register a student joining Library A and auto-create a student profile', async () => {
+        const email = `student.${Date.now()}@testlib.org`;
+        const res = await request('/api/auth/register', {
+            method: 'POST',
+            body: {
+                role: 'student',
+                join_existing: true,
+                existing_library_id: libraryIdA,
+                name: 'Riya Student',
+                email,
+                department: 'AI/ML',
+                password: 'Password@123',
+                confirm_password: 'Password@123'
+            }
+        });
+        assert.equal(res.status, 201);
+        assert.equal(res.data.user.role, 'student');
+        assert.ok(res.data.user.studentRefId);
+        studentToken = res.data.token;
+        studentRefId = res.data.user.studentRefId;
+    });
+
+    it('should block student role from librarian-only management endpoints (403)', async () => {
+        const res = await request('/api/students', { token: studentToken });
+        assert.equal(res.status, 403);
+        const addBookRes = await request('/api/books', {
+            method: 'POST',
+            token: studentToken,
+            body: { title: 'Blocked Book', author: 'Test', category: 'CS' }
+        });
+        assert.equal(addBookRes.status, 403);
+    });
+
+    it('should create multi-copy book with publisher, rack, barcode and allow ratings/reviews', async () => {
+        const bookRes = await request('/api/books', {
+            method: 'POST',
+            token: tokenLibA,
+            body: {
+                title: 'Distributed Systems Design',
+                author: 'Martin Kleppmann',
+                publisher: 'O Reilly Media',
+                category: 'Computer Science',
+                shelf: 'CS-202',
+                rack: 'Rack-04',
+                total_copies: 2,
+                publication_year: 2022
+            }
+        });
+        assert.equal(bookRes.status, 201);
+        assert.equal(bookRes.data.total_copies, 2);
+        assert.equal(bookRes.data.available_copies, 2);
+        assert.ok(bookRes.data.barcode_code);
+        multiBookId = bookRes.data.id;
+
+        const reviewRes = await request(`/api/books/${multiBookId}/reviews`, {
+            method: 'POST',
+            token: studentToken,
+            body: { rating: 5, comment: 'Essential distributed systems textbook!' }
+        });
+        assert.equal(reviewRes.status, 201);
+
+        const getReviews = await request(`/api/books/${multiBookId}/reviews`, { token: studentToken });
+        assert.equal(getReviews.status, 200);
+        assert.equal(getReviews.data.count, 1);
+        assert.equal(getReviews.data.averageRating, 5);
+    });
+
+    it('should decrement available_copies cleanly on issue and support renewal', async () => {
+        const issueRes = await request('/api/issues', {
+            method: 'POST',
+            token: tokenLibA,
+            body: { book_id: multiBookId, student_id: studentRefId }
+        });
+        assert.equal(issueRes.status, 201);
+        const createdIssueId = issueRes.data.issue?.issueId || issueRes.data.id;
+        assert.ok(createdIssueId);
+
+        const booksAfter = await request(`/api/books/${multiBookId}`, { token: tokenLibA });
+        assert.equal(booksAfter.data.available_copies, 1);
+        assert.equal(booksAfter.data.status, 'available');
+
+        const renewRes = await request(`/api/issues/${createdIssueId}/renew`, {
+            method: 'POST',
+            token: studentToken
+        });
+        assert.equal(renewRes.status, 200);
+        assert.equal(renewRes.data.data.renewCount, 1);
+    });
+
+    it('should reserve book, auto-fulfill notification on return, and calculate overdue fine', async () => {
+        const pastDue = new Date(Date.now() - 4 * 86400000).toISOString().split('T')[0];
+        const pastIssue = new Date(Date.now() - 18 * 86400000).toISOString().split('T')[0];
+        const overdueRes = await request('/api/issues', {
+            method: 'POST',
+            token: tokenLibA,
+            body: { book_id: multiBookId, student_id: studentRefId, issue_date: pastIssue, due_date: pastDue }
+        });
+        assert.equal(overdueRes.status, 201);
+        overdueIssueId = overdueRes.data.issue?.issueId || overdueRes.data.id;
+
+        const resv = await request('/api/reservations', {
+            method: 'POST',
+            token: studentToken,
+            body: { book_id: multiBookId }
+        });
+        assert.equal(resv.status, 201);
+        resId = resv.data.reservation?.id || resv.data.id;
+
+        const returnRes = await request(`/api/issues/${overdueIssueId}/return`, {
+            method: 'POST',
+            token: tokenLibA
+        });
+        assert.equal(returnRes.status, 200);
+        assert.ok(Number(returnRes.data.data?.fineAmount || 0) > 0);
+
+        const finesRes = await request('/api/fines', { token: studentToken });
+        assert.equal(finesRes.status, 200);
+        const finesList = finesRes.data.fines || finesRes.data;
+        assert.ok(Array.isArray(finesList) && finesList.length >= 1);
+        fineId = finesList[0].id;
+        assert.ok(Number(finesList[0].amount) > 0);
+
+        const payRes = await request(`/api/fines/${fineId}/pay`, { method: 'POST', token: tokenLibA });
+        assert.equal(payRes.status, 200);
+
+        const notifsRes = await request('/api/notifications', { token: studentToken });
+        assert.equal(notifsRes.status, 200);
+        assert.ok(notifsRes.data.notifications.length >= 1);
+    });
+
+    it('should serve Student Portal, Reading Goal update, and Recommendations (MySQL ONLY_FULL_GROUP_BY safe)', async () => {
+        const goalRes = await request('/api/student/reading-goal', {
+            method: 'PUT',
+            token: studentToken,
+            body: { reading_goal_books: 18 }
+        });
+        assert.equal(goalRes.status, 200);
+
+        const portalRes = await request('/api/student/portal', { token: studentToken });
+        assert.equal(portalRes.status, 200);
+        assert.equal(portalRes.data.goal.target, 18);
+
+        const recsRes = await request('/api/recommendations', { token: studentToken });
+        assert.equal(recsRes.status, 200);
+        assert.ok(Array.isArray(recsRes.data.recommendations));
+    });
+});
+
+// =====================================================================
+// 11. FMEA & RPN, SETTINGS, STUDENT MANAGEMENT & BACKUP
+// =====================================================================
+describe('11. FMEA & RPN, Library Policies, Member Status & Backup', () => {
+    let fmeaId = null;
+
+    it('should create, update, calculate RPN, and delete FMEA failure mode items', async () => {
+        const createRes = await request('/api/fmea', {
+            method: 'POST',
+            token: tokenLibA,
+            body: {
+                affected_module: 'Authentication',
+                process_name: 'Login Flow',
+                failure_mode: 'Session dropped on refresh',
+                effect: 'User forced to sign in repeatedly',
+                cause: 'Ephemeral SQLite reset',
+                severity: 8,
+                occurrence: 6,
+                detection: 5,
+                mitigation: 'Persistent disk + JWT verification',
+                new_severity: 8,
+                new_occurrence: 1,
+                new_detection: 2,
+                status: 'mitigated'
+            }
+        });
+        assert.equal(createRes.status, 201);
+        const createdFmea = createRes.data.item || createRes.data;
+        assert.equal(createdFmea.rpn, 240);
+        assert.equal(createdFmea.revised_rpn, 16);
+        fmeaId = createdFmea.id;
+
+        const listRes = await request('/api/fmea', { token: tokenLibA });
+        assert.equal(listRes.status, 200);
+        assert.ok(listRes.data.summary.total >= 1);
+        assert.ok(listRes.data.summary.reductionPercent >= 0);
+
+        const delRes = await request(`/api/fmea/${fmeaId}`, { method: 'DELETE', token: tokenLibA });
+        assert.equal(delRes.status, 200);
+    });
+
+    it('should persist library circulation settings & allow partial student edit and deactivation', async () => {
+        const putSet = await request('/api/settings', {
+            method: 'PUT',
+            token: tokenLibA,
+            body: { default_loan_days: 21, daily_fine_rate: 10, grace_period_days: 1, max_books_per_student: 6, max_renewals: 3 }
+        });
+        assert.equal(putSet.status, 200);
+        const savedSettings = putSet.data.settings || putSet.data;
+        assert.equal(savedSettings.default_loan_days, 21);
+
+        const editStu = await request(`/api/students/${studentIdA}`, {
+            method: 'PUT',
+            token: tokenLibA,
+            body: { department: 'CSE AI/ML Updated' }
+        });
+        assert.equal(editStu.status, 200);
+        assert.equal(editStu.data.department, 'CSE AI/ML Updated');
+
+        const deactRes = await request(`/api/students/${studentIdA}/status`, {
+            method: 'PATCH',
+            token: tokenLibA,
+            body: { membership_status: 'inactive' }
+        });
+        assert.equal(deactRes.status, 200);
+        assert.equal(deactRes.data.student?.membership_status || deactRes.data.membership_status, 'inactive');
+    });
+
+    it('should export full library JSON backup and login seeded super_admin', async () => {
+        const backupRes = await request('/api/admin/backup', { token: tokenLibA });
+        assert.equal(backupRes.status, 200);
+        assert.equal(backupRes.data.libraryId, libraryIdA);
+        assert.ok(Array.isArray(backupRes.data.data.books));
+
+        const saEmail = process.env.SUPER_ADMIN_EMAIL || 'superadmin@hslibrary.edu';
+        const saPass = process.env.SUPER_ADMIN_PASSWORD || 'SuperAdmin@123';
+        const saLogin = await request('/api/auth/login', {
+            method: 'POST',
+            body: { email: saEmail, password: saPass }
+        });
+        assert.equal(saLogin.status, 200);
+        assert.equal(saLogin.data.user.role, 'super_admin');
+
+        const overviewRes = await request('/api/admin/overview', { token: saLogin.data.token });
+        assert.equal(overviewRes.status, 200);
+        assert.ok(overviewRes.data.kpis.totalLibraries >= 2);
+    });
+
+    it('should preserve module and reproduction steps on partial PUT /api/bugs/:id and persist comment reviews', async () => {
+        const createBug = await request('/api/bugs', {
+            method: 'POST',
+            token: tokenLibA,
+            body: {
+                title: 'Partial Update Preservation Bug',
+                description: 'Verify module is not overwritten during status update',
+                module: 'Circulation',
+                steps_to_reproduce: 'Step 1: Open return modal',
+                expected_result: 'Module stays Circulation',
+                actual_result: 'Testing preservation',
+                severity: 'High'
+            }
+        });
+        assert.equal(createBug.status, 201);
+        const bugId = createBug.data.bug.id;
+
+        const updBug = await request(`/api/bugs/${bugId}`, {
+            method: 'PUT',
+            token: tokenLibA,
+            body: { status: 'in_progress', assigned_to: 'QA Lead' }
+        });
+        assert.equal(updBug.status, 200);
+        assert.equal(updBug.data.bug.module, 'Circulation');
+        assert.equal(updBug.data.bug.steps_to_reproduce, 'Step 1: Open return modal');
+        assert.equal(updBug.data.bug.expected_result, 'Module stays Circulation');
+        assert.equal(updBug.data.bug.status, 'In Progress');
+
+        const revRes = await request(`/api/books/${bookIdA}/reviews`, {
+            method: 'POST',
+            token: tokenLibA,
+            body: { rating: 4, comment: 'Preserved via comment alias' }
+        });
+        assert.equal(revRes.status, 201);
+        assert.equal(revRes.data.review.review_text, 'Preserved via comment alias');
     });
 });
