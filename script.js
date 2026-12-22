@@ -46,6 +46,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     initShortcuts();
     initFormHandlers();
     initCoverUploadWidgets();
+    initExtendedPlatformFeatures();
 
     // Check system health
     await checkSystemHealth();
@@ -153,30 +154,36 @@ function initAuthUI() {
         });
     }
 
-    // 5. Login Form Submit
+    // 5. Login Form Submit & Auth Error Helpers
     const loginForm = document.getElementById('loginForm');
     if (loginForm) {
         loginForm.addEventListener('submit', handleLoginSubmit);
     }
 
-    // Quick Demo Account Button
-    const quickDemoBtn = document.getElementById('quickDemoBtn');
-    if (quickDemoBtn) {
-        quickDemoBtn.addEventListener('click', () => {
-            const libInput = document.getElementById('loginLibraryName');
-            const emailInput = document.getElementById('loginEmail');
-            const passInput = document.getElementById('loginPassword');
-            if (libInput) libInput.value = 'HS Central Library';
-            if (emailInput) emailInput.value = 'librarian@hslibrary.edu';
-            if (passInput) passInput.value = 'Admin@123';
-            if (loginForm) {
-                if (typeof loginForm.requestSubmit === 'function') {
-                    loginForm.requestSubmit();
-                } else {
-                    loginForm.dispatchEvent(new Event('submit', { cancelable: true }));
-                }
-            }
+    // Registration Role Switcher (Library Owner creates new branch; Librarian/Student join existing)
+    const regRoleSelect = document.getElementById('regRoleSelect');
+    const syncRegRoleFields = () => {
+        const role = regRoleSelect ? regRoleSelect.value : 'library_owner';
+        const newLibGrp = document.getElementById('regNewLibraryGroup');
+        const joinLibGrp = document.getElementById('regJoinLibraryGroup');
+        const stuFieldsGrp = document.getElementById('regStudentFieldsGroup');
+        const createNew = role === 'library_owner';
+        if (newLibGrp) newLibGrp.classList.toggle('hidden', !createNew);
+        if (joinLibGrp) joinLibGrp.classList.toggle('hidden', createNew);
+        if (stuFieldsGrp) stuFieldsGrp.classList.toggle('hidden', role !== 'student');
+    };
+    if (regRoleSelect) {
+        regRoleSelect.addEventListener('change', () => {
+            syncRegRoleFields();
+            if (regRoleSelect.value !== 'library_owner') loadAuthLibraries();
         });
+        syncRegRoleFields();
+    }
+    if (tabRegisterBtn) {
+        tabRegisterBtn.addEventListener('click', () => loadAuthLibraries());
+    }
+    if (linkSwitchRegister) {
+        linkSwitchRegister.addEventListener('click', () => loadAuthLibraries());
     }
 
     // 6. Register Form Submit
@@ -478,14 +485,45 @@ function initPasswordToggle(inputId, toggleBtnId, iconId) {
     }
 }
 
+function setAuthAlert(elementId, message = '', type = 'error') {
+    const el = document.getElementById(elementId);
+    if (!el) return;
+    if (!message) {
+        el.className = 'auth-alert';
+        el.textContent = '';
+        return;
+    }
+    el.className = `auth-alert visible ${type}`;
+    el.textContent = message;
+}
+
+async function loadAuthLibraries() {
+    const sel = document.getElementById('regExistingLibrarySelect');
+    if (!sel) return;
+    try {
+        const res = await fetch(`${API_BASE}/auth/libraries`);
+        const data = await res.json();
+        const libs = data.libraries || [];
+        if (libs.length === 0) {
+            sel.innerHTML = '<option value="">No registered libraries found</option>';
+            return;
+        }
+        sel.innerHTML = libs.map(l => `<option value="${l.id}">${escapeHtml(l.name)}</option>`).join('');
+    } catch (err) {
+        sel.innerHTML = '<option value="">Unable to load libraries</option>';
+    }
+}
+
 async function handleLoginSubmit(e) {
     e.preventDefault();
+    setAuthAlert('loginAlert', '');
     const libName = document.getElementById('loginLibraryName').value.trim();
     const email = document.getElementById('loginEmail').value.trim();
     const password = document.getElementById('loginPassword').value;
     const rememberMe = document.getElementById('loginRememberMe')?.checked || false;
 
     if (!email || !password) {
+        setAuthAlert('loginAlert', 'Please provide both your email address and password.', 'error');
         showToast('Please provide both your email address and password.', 'warning');
         return;
     }
@@ -532,6 +570,7 @@ async function handleLoginSubmit(e) {
         enterDashboard();
         showToast(`Welcome back, ${data.user.name}! Connected to ${data.user.libraryName}.`, 'success');
     } catch (err) {
+        setAuthAlert('loginAlert', err.message, 'error');
         showToast(err.message, 'danger');
     } finally {
         submitBtn.disabled = false;
@@ -542,44 +581,58 @@ async function handleLoginSubmit(e) {
 
 async function handleRegisterSubmit(e) {
     e.preventDefault();
-    const libName = document.getElementById('regLibraryName').value.trim();
+    setAuthAlert('registerAlert', '');
+    const role = document.getElementById('regRoleSelect')?.value || 'library_owner';
+    const libName = document.getElementById('regLibraryName')?.value.trim() || '';
+    const existingLibId = document.getElementById('regExistingLibrarySelect')?.value || '';
     const librarianName = document.getElementById('regLibrarianName').value.trim();
     const email = document.getElementById('regEmail').value.trim();
     const phone = document.getElementById('regPhone').value.trim();
+    const studentId = document.getElementById('regStudentId')?.value.trim() || '';
+    const department = document.getElementById('regDepartment')?.value.trim() || 'General';
     const password = document.getElementById('regPassword').value;
     const confirmPassword = document.getElementById('regConfirmPassword').value;
 
-    if (!libName || libName.length < 2) {
-        showToast('Library name must be at least 2 characters long.', 'warning');
+    if (role === 'library_owner' && (!libName || libName.length < 2)) {
+        setAuthAlert('registerAlert', 'Library name must be at least 2 characters long.', 'error');
+        return;
+    }
+    if (role !== 'library_owner' && !existingLibId) {
+        setAuthAlert('registerAlert', 'Please select an existing registered library to join.', 'error');
         return;
     }
     if (!librarianName || librarianName.length < 2) {
-        showToast('Librarian full name is required.', 'warning');
+        setAuthAlert('registerAlert', 'Full name is required (min. 2 characters).', 'error');
         return;
     }
     if (!email || !email.includes('@')) {
-        showToast('Please provide a valid official email address.', 'warning');
+        setAuthAlert('registerAlert', 'Please provide a valid email address.', 'error');
         return;
     }
-    if (!password || password.length < 6) {
-        showToast('Password must be at least 6 characters long.', 'warning');
+    if (!password || password.length < 8) {
+        setAuthAlert('registerAlert', 'Password must be at least 8 characters long.', 'error');
         return;
     }
     if (password !== confirmPassword) {
-        showToast('Password and confirmation password do not match.', 'warning');
+        setAuthAlert('registerAlert', 'Password and confirmation password do not match.', 'error');
         return;
     }
 
     const submitBtn = document.getElementById('registerSubmitBtn');
     submitBtn.disabled = true;
-    submitBtn.innerHTML = '<span>Creating institutional registry...</span>';
+    submitBtn.innerHTML = '<span>Creating account...</span>';
 
     try {
         const res = await fetch(`${API_BASE}/auth/register`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-                library_name: libName,
+                role,
+                join_existing: role !== 'library_owner',
+                library_name: role === 'library_owner' ? libName : undefined,
+                existing_library_id: role !== 'library_owner' ? existingLibId : undefined,
+                student_id: role === 'student' ? studentId : undefined,
+                department: role === 'student' ? department : undefined,
                 name: librarianName,
                 email,
                 phone,
@@ -599,12 +652,13 @@ async function handleRegisterSubmit(e) {
         localStorage.setItem('hslibrary_user', JSON.stringify(data.user));
 
         enterDashboard();
-        showToast(`Library "${data.user.libraryName}" registered successfully!`, 'success');
+        showToast(`Welcome, ${data.user.name}! Connected to ${data.user.libraryName}.`, 'success');
     } catch (err) {
+        setAuthAlert('registerAlert', err.message, 'error');
         showToast(err.message, 'danger');
     } finally {
         submitBtn.disabled = false;
-        submitBtn.innerHTML = '<i data-lucide="building-2"></i><span>Register Library & Create Account</span>';
+        submitBtn.innerHTML = '<i data-lucide="building-2"></i><span>Create Account</span>';
         if (window.lucide) window.lucide.createIcons();
     }
 }
@@ -637,8 +691,14 @@ function enterDashboard() {
     if (appLayout) appLayout.style.display = 'flex';
 
     updateUserDisplay();
-    switchTab('dashboard');
-    loadQualitySummary().catch(() => {});
+    const role = applyRoleUI();
+    const landingTab = role === 'student' ? 'student-portal' : (role === 'super_admin' ? 'superadmin' : 'dashboard');
+    switchTab(landingTab);
+    loadNotifications().catch(() => {});
+    if (role !== 'student') {
+        loadQualitySummary().catch(() => {});
+        loadLibrarySettings().catch(() => {});
+    }
     if (window.lucide) window.lucide.createIcons();
 }
 
@@ -664,6 +724,11 @@ function handleLogout(showNotification = true) {
     sessionStorage.removeItem('hslibrary_token');
     sessionStorage.removeItem('hslibrary_user');
 
+    const loginPass = document.getElementById('loginPassword');
+    if (loginPass) loginPass.value = '';
+    setAuthAlert('loginAlert', '');
+    setAuthAlert('registerAlert', '');
+
     showAuthScreen('signin');
     if (showNotification) {
         showToast('You have signed out of your library portal.', 'info');
@@ -674,8 +739,16 @@ function updateUserDisplay() {
     if (!state.currentUser) return;
 
     const libName = state.currentUser.libraryName || 'HS Library';
-    const librarianName = state.currentUser.name || 'Head Librarian';
-    const email = state.currentUser.email || 'librarian@hslibrary.edu';
+    const librarianName = state.currentUser.name || 'User';
+    const email = state.currentUser.email || 'user@hslibrary.edu';
+    const role = getNormalizedRole();
+    const roleLabels = {
+        super_admin: 'Super Admin',
+        library_owner: 'Library Owner',
+        librarian: 'Staff Librarian',
+        student: 'Student Member'
+    };
+    const roleDisplay = roleLabels[role] || 'Librarian';
 
     // Header & Sidebar
     const headerLib = document.getElementById('headerLibraryName');
@@ -687,7 +760,7 @@ function updateUserDisplay() {
     if (headerLib) headerLib.textContent = libName;
     if (sidebarBadge) sidebarBadge.textContent = libName;
     if (sidebarUser) sidebarUser.textContent = librarianName;
-    if (sidebarRole) sidebarRole.textContent = 'Administrator';
+    if (sidebarRole) sidebarRole.textContent = roleDisplay;
 
     // Initials for avatar
     if (avatarText) {
@@ -704,7 +777,7 @@ function updateUserDisplay() {
     const settingRole = document.getElementById('settingDisplayLibrarianRole');
     if (settingLib) settingLib.textContent = libName;
     if (settingEmail) settingEmail.textContent = email;
-    if (settingRole) settingRole.textContent = 'Verified Administrator';
+    if (settingRole) settingRole.textContent = roleDisplay;
 
     // Welcome Banner Title
     const welcomeTitle = document.getElementById('welcomeTitle');
@@ -879,6 +952,9 @@ function initNavigation() {
 
 function switchTab(tabId) {
     if (!tabId) return;
+    if (!isTabAllowedForRole(tabId)) {
+        tabId = getNormalizedRole() === 'student' ? 'student-portal' : 'dashboard';
+    }
     state.currentTab = tabId;
 
     document.querySelectorAll('.sidebar-nav .nav-item').forEach(btn => {
@@ -893,15 +969,21 @@ function switchTab(tabId) {
     if (breadcrumb) {
         const titleMap = {
             dashboard: 'Dashboard',
+            'student-portal': 'My Student Portal',
+            superadmin: 'Super Admin Console',
             books: 'Books Catalog',
-            students: 'Students Directory',
+            students: 'Students & Members',
             circulation: 'Issue & Return Desk',
+            reservations: 'Reservations Queue',
+            fines: 'Fine Management',
             history: 'Transaction History',
             reports: 'Reports & Analytics',
             about: 'About System',
             settings: 'System Settings',
             bugs: 'Quality Assurance & Defect Tracker',
-            audits: 'Audit Trail & Compliance Logs'
+            fmea: 'FMEA & Risk Priority Number',
+            audits: 'Audit Trail & Compliance Logs',
+            users: 'Staff & User Directory'
         };
         breadcrumb.textContent = titleMap[tabId] || 'HS Library';
     }
@@ -910,6 +992,12 @@ function switchTab(tabId) {
     switch (tabId) {
         case 'dashboard':
             loadStatsData();
+            break;
+        case 'student-portal':
+            loadStudentPortal();
+            break;
+        case 'superadmin':
+            loadSuperAdminOverview();
             break;
         case 'books':
             loadBooksData();
@@ -920,6 +1008,12 @@ function switchTab(tabId) {
         case 'circulation':
             loadCirculationTerminal();
             break;
+        case 'reservations':
+            loadReservationsData();
+            break;
+        case 'fines':
+            loadFinesData();
+            break;
         case 'history':
             loadIssuesData();
             break;
@@ -928,15 +1022,22 @@ function switchTab(tabId) {
             break;
         case 'settings':
             checkSystemHealth();
+            loadLibrarySettings();
             break;
         case 'bugs':
             loadQualitySummary();
             loadBugsData();
             loadErrorLogs();
             break;
+        case 'fmea':
+            loadFmeaData();
+            break;
         case 'audits':
             loadAuditLogsData();
             loadAuditStats();
+            break;
+        case 'users':
+            loadUsersData();
             break;
     }
 
@@ -1220,13 +1321,12 @@ function generateFallbackCover(title, author, language = 'English', category = '
     for (let i = 0; i < cleanTitle.length; i++) {
         hash = cleanTitle.charCodeAt(i) + ((hash << 5) - hash);
     }
-    const palettes = [
-        { bg: 'linear-gradient(135deg, #3A5641 0%, #1E3424 100%)', accent: '#E3EBDD', text: '#FFFFFF', tag: 'HS SAGE' },
-        { bg: 'linear-gradient(135deg, #4A5B6C 0%, #223241 100%)', accent: '#D5E2EC', text: '#FFFFFF', tag: 'HS CLASSIC' },
-        { bg: 'linear-gradient(135deg, #6E4F32 0%, #382414 100%)', accent: '#F2DFD0', text: '#FFFFFF', tag: 'HS ARCHIVE' },
-        { bg: 'linear-gradient(135deg, #5A3E5C 0%, #2E1B30 100%)', accent: '#ECDDF0', text: '#FFFFFF', tag: 'HS FOLIO' },
-        { bg: 'linear-gradient(135deg, #355E58 0%, #18332E 100%)', accent: '#D2EDE8', text: '#FFFFFF', tag: 'HS HERITAGE' }
-    ];
+        const palettes = [
+            { bg: 'linear-gradient(145deg, #0F294A 0%, #091B33 100%)', accent: '#CCFBF1', text: '#FFFFFF', tag: 'HS NAVY' },
+            { bg: 'linear-gradient(145deg, #0D9488 0%, #0F5E57 100%)', accent: '#E0F2FE', text: '#FFFFFF', tag: 'HS TEAL' },
+            { bg: 'linear-gradient(145deg, #1E3A5F 0%, #0F172A 100%)', accent: '#BAE6FD', text: '#FFFFFF', tag: 'HS FOLIO' },
+            { bg: 'linear-gradient(145deg, #334155 0%, #0F172A 100%)', accent: '#E2E8F0', text: '#FFFFFF', tag: 'HS ARCHIVE' }
+        ];
     const theme = palettes[Math.abs(hash) % palettes.length];
 
     return `
@@ -1269,20 +1369,28 @@ function renderBooksGallery(books) {
 
     if (emptyState) emptyState.classList.add('hidden');
 
+    const isStaff = getNormalizedRole() !== 'student';
     const html = books.map(book => {
-        const isAvailable = book.status === 'available';
+        const availCopies = book.available_copies !== undefined ? Number(book.available_copies) : (book.status === 'available' ? 1 : 0);
+        const totalCopies = book.total_copies !== undefined ? Number(book.total_copies) : 1;
+        const isAvailable = book.status === 'available' || availCopies > 0;
         const isHindi = book.language === 'Hindi';
         const langBadge = isHindi
             ? `<span class="badge badge-lang-hindi" title="Hindi Literature"><i data-lucide="languages"></i> हिंदी</span>`
             : `<span class="badge badge-lang-english" title="English Volume"><i data-lucide="globe"></i> English</span>`;
 
         const statusBadge = isAvailable
-            ? `<span class="badge badge-success"><i data-lucide="check-circle-2"></i> Available</span>`
+            ? `<span class="badge badge-success"><i data-lucide="check-circle-2"></i> ${availCopies}/${totalCopies} Avail</span>`
             : `<span class="badge badge-warning" title="Borrowed by ${escapeHtml(book.borrower_name || 'Student')}"><i data-lucide="user"></i> Issued</span>`;
 
-        const issueOrReturnBtn = isAvailable
-            ? `<button class="btn btn-primary" title="Issue volume to student" onclick="quickIssueFromCatalog(${book.id})"><i data-lucide="arrow-right-left"></i><span>Issue</span></button>`
-            : `<button class="btn btn-outline" title="Return volume to shelf" onclick="confirmReturnBook(${book.active_issue_id}, '${escapeQuote(book.title)}')"><i data-lucide="corner-down-left"></i><span>Return</span></button>`;
+        let staffActionBtn = '';
+        if (isStaff) {
+            staffActionBtn = isAvailable
+                ? `<button class="btn btn-primary" title="Issue volume to student" onclick="quickIssueFromCatalog(${book.id})"><i data-lucide="arrow-right-left"></i><span>Issue</span></button>`
+                : (book.active_issue_id ? `<button class="btn btn-outline" title="Return volume to shelf" onclick="confirmReturnBook(${book.active_issue_id}, '${escapeQuote(book.title)}')"><i data-lucide="corner-down-left"></i><span>Return</span></button>` : '');
+        } else {
+            staffActionBtn = `<button class="btn btn-outline" title="Reserve this book" onclick="quickReserveBook(${book.id})"><i data-lucide="bookmark-plus"></i><span>Reserve</span></button>`;
+        }
 
         const coverHtml = book.cover_image
             ? `<img src="${escapeHtml(book.cover_image)}" alt="${escapeHtml(book.title)}" class="book-cover-img" loading="lazy" onerror="handleCoverError(this, '${escapeQuote(book.title)}', '${escapeQuote(book.author)}', '${escapeQuote(book.language || 'English')}', '${escapeQuote(book.category || '')}')">`
@@ -1313,7 +1421,7 @@ function renderBooksGallery(books) {
                     <p class="book-card-author" title="${escapeHtml(book.author)}">by ${escapeHtml(book.author)}</p>
                     <div class="book-card-shelf">
                         <i data-lucide="map-pin"></i>
-                        <span>${escapeHtml(book.shelf || 'Stack A-1')}</span>
+                        <span>${escapeHtml(book.shelf || 'Stack A-1')}${book.rack ? ` &bull; ${escapeHtml(book.rack)}` : ''}</span>
                     </div>
                 </div>
 
@@ -1322,13 +1430,14 @@ function renderBooksGallery(books) {
                         <i data-lucide="book-open"></i>
                         <span>Details</span>
                     </button>
-                    ${issueOrReturnBtn}
+                    ${staffActionBtn}
+                    ${isStaff ? `
                     <button class="btn btn-outline btn-icon-only" title="Edit Metadata" onclick="openEditBookModal(${book.id})">
                         <i data-lucide="edit-3"></i>
                     </button>
                     <button class="btn btn-outline btn-icon-only" title="Delete from Catalog" onclick="confirmDeleteBook(${book.id}, '${escapeQuote(book.title)}')">
                         <i data-lucide="trash-2"></i>
-                    </button>
+                    </button>` : ''}
                 </div>
             </div>
         `;
@@ -1350,20 +1459,25 @@ function renderBooksTable(books) {
 
     if (emptyState) emptyState.classList.add('hidden');
 
+    const isStaffTable = getNormalizedRole() !== 'student';
     const html = books.map(book => {
-        const isAvailable = book.status === 'available';
+        const availCopies = book.available_copies !== undefined ? Number(book.available_copies) : (book.status === 'available' ? 1 : 0);
+        const totalCopies = book.total_copies !== undefined ? Number(book.total_copies) : 1;
+        const isAvailable = book.status === 'available' || availCopies > 0;
         const isHindi = book.language === 'Hindi';
         const langBadge = isHindi
             ? `<span class="badge badge-lang-hindi"><i data-lucide="languages"></i> हिंदी</span>`
             : `<span class="badge badge-lang-english"><i data-lucide="globe"></i> English</span>`;
 
         const statusBadge = isAvailable
-            ? `<span class="badge badge-success"><i data-lucide="check-circle-2"></i> Available</span>`
-            : `<span class="badge badge-warning" title="Borrowed by ${escapeHtml(book.borrower_name || 'Student')}"><i data-lucide="user"></i> Issued to ${escapeHtml(book.borrower_name || 'Borrower')}</span>`;
+            ? `<span class="badge badge-success"><i data-lucide="check-circle-2"></i> ${availCopies}/${totalCopies} Available</span>`
+            : `<span class="badge badge-warning" title="Borrowed by ${escapeHtml(book.borrower_name || 'Student')}"><i data-lucide="user"></i> Issued</span>`;
 
-        const returnOrIssueAction = isAvailable
-            ? `<button class="action-icon-btn" title="Quick Issue" onclick="quickIssueFromCatalog(${book.id})"><i data-lucide="arrow-right-left"></i></button>`
-            : `<button class="action-icon-btn" title="Return Book" onclick="confirmReturnBook(${book.active_issue_id}, '${escapeQuote(book.title)}')"><i data-lucide="corner-down-left"></i></button>`;
+        const returnOrIssueAction = !isStaffTable
+            ? `<button class="action-icon-btn" title="Reserve Book" onclick="quickReserveBook(${book.id})"><i data-lucide="bookmark-plus"></i></button>`
+            : (isAvailable
+                ? `<button class="action-icon-btn" title="Quick Issue" onclick="quickIssueFromCatalog(${book.id})"><i data-lucide="arrow-right-left"></i></button>`
+                : (book.active_issue_id ? `<button class="action-icon-btn" title="Return Book" onclick="confirmReturnBook(${book.active_issue_id}, '${escapeQuote(book.title)}')"><i data-lucide="corner-down-left"></i></button>` : ''));
 
         const coverThumb = book.cover_image
             ? `<img src="${escapeHtml(book.cover_image)}" alt="" class="table-book-cover" onerror="this.outerHTML='<div class=\\'table-fallback-cover\\'><i data-lucide=\\'book\\'></i></div>'; if(window.lucide)window.lucide.createIcons();">`
@@ -1389,8 +1503,9 @@ function renderBooksTable(books) {
                     <div class="action-buttons">
                         <button class="action-icon-btn" title="View Book Details" onclick="openBookDetailsModal(${book.id})"><i data-lucide="book-open"></i></button>
                         ${returnOrIssueAction}
+                        ${isStaffTable ? `
                         <button class="action-icon-btn" title="Edit Metadata" onclick="openEditBookModal(${book.id})"><i data-lucide="edit-3"></i></button>
-                        <button class="action-icon-btn delete-btn" title="Delete from Catalog" onclick="confirmDeleteBook(${book.id}, '${escapeQuote(book.title)}')"><i data-lucide="trash-2"></i></button>
+                        <button class="action-icon-btn delete-btn" title="Delete from Catalog" onclick="confirmDeleteBook(${book.id}, '${escapeQuote(book.title)}')"><i data-lucide="trash-2"></i></button>` : ''}
                     </div>
                 </td>
             </tr>
@@ -1498,15 +1613,24 @@ window.openBookDetailsModal = async function(bookId) {
     if (!book) return;
 
     // Populate Fields
+    state.activeDetailBookId = book.id;
     document.getElementById('detailBookTitle').textContent = book.title;
     document.getElementById('detailBookAuthor').textContent = `by ${book.author}`;
     document.getElementById('detailBookCategory').textContent = book.category;
     document.getElementById('detailBookLanguage').textContent = book.language || 'English';
     document.getElementById('detailBookIsbn').textContent = book.isbn || 'Not registered';
-    document.getElementById('detailBookShelf').textContent = book.shelf || 'Stack A-1';
+    const publisherEl = document.getElementById('detailBookPublisher');
+    if (publisherEl) publisherEl.textContent = book.publisher || '—';
+    document.getElementById('detailBookShelf').textContent = `${book.shelf || 'Stack A-1'}${book.rack ? ` (${book.rack})` : ''}`;
     document.getElementById('detailBookYear').textContent = book.publication_year || '—';
+    const availCopies = book.available_copies !== undefined ? Number(book.available_copies) : (book.status === 'available' ? 1 : 0);
+    const totalCopies = book.total_copies !== undefined ? Number(book.total_copies) : 1;
+    const copiesEl = document.getElementById('detailBookCopies');
+    if (copiesEl) copiesEl.textContent = `${availCopies} available of ${totalCopies}`;
+    renderBookBarcodeSvg(book.barcode_code || `HSL-B${String(book.id).padStart(4, '0')}`);
+    loadBookReviews(book.id);
 
-    const isAvailable = book.status === 'available';
+    const isAvailable = book.status === 'available' || availCopies > 0;
     const statusEl = document.getElementById('detailBookStatus');
     if (statusEl) {
         statusEl.innerHTML = isAvailable
@@ -1570,6 +1694,14 @@ window.openBookDetailsModal = async function(bookId) {
         editBtn.onclick = () => {
             closeModal('bookDetailsModal');
             openEditBookModal(book.id);
+        };
+    }
+
+    const reserveBtn = document.getElementById('detailReserveBookBtn');
+    if (reserveBtn) {
+        reserveBtn.onclick = async () => {
+            closeModal('bookDetailsModal');
+            await quickReserveBook(book.id);
         };
     }
 
@@ -1652,13 +1784,17 @@ function renderStudentsTable(students) {
         const activeBorrowsBadge = s.active_borrowed_count > 0
             ? `<span class="badge badge-warning">${s.active_borrowed_count} active loan(s)</span>`
             : `<span class="badge badge-neutral">0 active</span>`;
+        const isInactive = (s.membership_status || 'active') === 'inactive';
+        const statusTag = isInactive
+            ? `<span class="badge badge-danger" style="font-size:0.7rem;">Inactive</span>`
+            : `<span class="badge badge-success" style="font-size:0.7rem;">Active</span>`;
 
         return `
             <tr>
                 <td><span class="badge badge-primary">${escapeHtml(s.student_id)}</span></td>
                 <td>
-                    <div style="display:flex; flex-direction:column;">
-                        <strong>${escapeHtml(s.name)}</strong>
+                    <div style="display:flex; flex-direction:column; gap:2px;">
+                        <div class="flex-align-gap"><strong>${escapeHtml(s.name)}</strong> ${statusTag}</div>
                         <span class="text-secondary" style="font-size:0.75rem;">Registered: ${formatDate(s.created_at)}</span>
                     </div>
                 </td>
@@ -1670,6 +1806,8 @@ function renderStudentsTable(students) {
                 <td>
                     <div class="action-buttons">
                         <button class="action-icon-btn" title="View Borrowing History" onclick="viewStudentHistory(${s.id})"><i data-lucide="history"></i></button>
+                        <button class="action-icon-btn" title="Edit Student" onclick="openEditStudentModal(${s.id})"><i data-lucide="edit-3"></i></button>
+                        <button class="action-icon-btn" title="${isInactive ? 'Activate' : 'Deactivate'} Member" onclick="toggleStudentStatus(${s.id}, '${isInactive ? 'active' : 'inactive'}')"><i data-lucide="${isInactive ? 'user-check' : 'user-minus'}"></i></button>
                         <button class="action-icon-btn delete-btn" title="Delete Student" onclick="confirmDeleteStudent(${s.id}, '${escapeQuote(s.name)}')"><i data-lucide="trash-2"></i></button>
                     </div>
                 </td>
@@ -1782,10 +1920,16 @@ function renderActiveLoansTable(loans) {
                 <td>${formatDate(item.due_date)}</td>
                 <td>${statusBadge}</td>
                 <td>
-                    <button class="btn btn-outline btn-xs" onclick="confirmReturnBook(${item.id}, '${escapeQuote(item.book_title)}')">
-                        <i data-lucide="corner-down-left"></i>
-                        <span>Return</span>
-                    </button>
+                    <div class="flex-align-gap">
+                        <button class="btn btn-outline btn-xs" onclick="renewLoan(${item.id})" title="Extend due date">
+                            <i data-lucide="calendar-plus"></i>
+                            <span>Renew</span>
+                        </button>
+                        <button class="btn btn-outline btn-xs" onclick="confirmReturnBook(${item.id}, '${escapeQuote(item.book_title)}')">
+                            <i data-lucide="corner-down-left"></i>
+                            <span>Return</span>
+                        </button>
+                    </div>
                 </td>
             </tr>
         `;
@@ -2280,9 +2424,13 @@ function initFormHandlers() {
             const categoryInput = document.getElementById('bookCategoryInput');
             const languageInput = document.getElementById('bookLanguageInput');
             const isbnInput = document.getElementById('bookIsbnInput');
+            const publisherInput = document.getElementById('bookPublisherInput');
             const coverInput = document.getElementById('bookCoverInput');
             const shelfInput = document.getElementById('bookShelfInput');
+            const rackInput = document.getElementById('bookRackInput');
             const yearInput = document.getElementById('bookYearInput');
+            const copiesInput = document.getElementById('bookCopiesInput');
+            const barcodeInput = document.getElementById('bookBarcodeInput');
             const descInput = document.getElementById('bookDescInput');
 
             document.getElementById('bookTitleError').textContent = '';
@@ -2326,8 +2474,12 @@ function initFormHandlers() {
                         category: categoryInput.value.trim(),
                         language: languageInput ? languageInput.value : 'English',
                         isbn: isbnInput ? isbnInput.value.trim() : '',
+                        publisher: publisherInput ? publisherInput.value.trim() : '',
                         cover_image: finalCoverUrl,
                         shelf: shelfInput ? shelfInput.value.trim() : 'Main Stack A-1',
+                        rack: rackInput ? rackInput.value.trim() : 'Rack-01',
+                        total_copies: copiesInput ? Number(copiesInput.value || 1) : 1,
+                        barcode_code: barcodeInput && barcodeInput.value.trim() ? barcodeInput.value.trim() : undefined,
                         publication_year: yearInput ? yearInput.value : 2023,
                         description: descInput && descInput.value.trim() ? descInput.value.trim() : null
                     })
@@ -2362,9 +2514,14 @@ function initFormHandlers() {
             const category = document.getElementById('editBookCategoryInput').value.trim();
             const language = document.getElementById('editBookLanguageInput')?.value || 'English';
             const isbn = document.getElementById('editBookIsbnInput')?.value.trim() || '';
+            const publisher = document.getElementById('editBookPublisherInput')?.value.trim() || '';
             const coverInput = document.getElementById('editBookCoverInput');
             const shelf = document.getElementById('editBookShelfInput')?.value.trim() || '';
+            const rack = document.getElementById('editBookRackInput')?.value.trim() || '';
+            const totalCopies = document.getElementById('editBookCopiesInput')?.value || 1;
+            const availableCopies = document.getElementById('editBookAvailableCopiesInput')?.value;
             const year = document.getElementById('editBookYearInput')?.value || 2023;
+            const barcodeCode = document.getElementById('editBookBarcodeInput')?.value.trim() || '';
             const desc = document.getElementById('editBookDescInput')?.value.trim() || null;
 
             if (!title || !author || !category) {
@@ -2394,7 +2551,12 @@ function initFormHandlers() {
                     category,
                     language,
                     isbn,
+                    publisher,
                     shelf,
+                    rack,
+                    total_copies: Number(totalCopies || 1),
+                    available_copies: availableCopies !== '' && availableCopies !== undefined ? Number(availableCopies) : undefined,
+                    barcode_code: barcodeCode || undefined,
                     publication_year: year,
                     description: desc
                 };
@@ -2833,9 +2995,19 @@ window.openEditBookModal = function(bookId) {
     document.getElementById('editBookCategoryInput').value = book.category;
     document.getElementById('editBookLanguageInput').value = book.language || 'English';
     document.getElementById('editBookIsbnInput').value = book.isbn || '';
+    const pubInput = document.getElementById('editBookPublisherInput');
+    if (pubInput) pubInput.value = book.publisher || '';
     document.getElementById('editBookCoverInput').value = book.cover_image || '';
     document.getElementById('editBookShelfInput').value = book.shelf || '';
+    const rackIn = document.getElementById('editBookRackInput');
+    if (rackIn) rackIn.value = book.rack || '';
+    const copiesIn = document.getElementById('editBookCopiesInput');
+    if (copiesIn) copiesIn.value = book.total_copies ?? 1;
+    const availIn = document.getElementById('editBookAvailableCopiesInput');
+    if (availIn) availIn.value = book.available_copies ?? (book.status === 'available' ? 1 : 0);
     document.getElementById('editBookYearInput').value = book.publication_year || 2023;
+    const bcIn = document.getElementById('editBookBarcodeInput');
+    if (bcIn) bcIn.value = book.barcode_code || '';
     document.getElementById('editBookDescInput').value = book.description || '';
 
     // Handle Cover Preview in Edit Modal
@@ -3288,14 +3460,18 @@ function downloadFile(content, fileName, mimeType) {
 function formatDate(dateStr) {
     if (!dateStr) return '—';
     try {
-        const parts = dateStr.split('T')[0].split('-');
-        if (parts.length === 3) {
-            const date = new Date(parts[0], parts[1] - 1, parts[2]);
-            return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+        const cleanDateStr = String(dateStr).trim();
+        const parts = cleanDateStr.split(/[T ]/)[0].split('-');
+        if (parts.length === 3 && /^\d{4}$/.test(parts[0])) {
+            const date = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+            if (!isNaN(date.getTime())) {
+                return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+            }
         }
-        return new Date(dateStr).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+        const parsed = new Date(cleanDateStr);
+        return isNaN(parsed.getTime()) ? cleanDateStr : parsed.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
     } catch {
-        return dateStr;
+        return String(dateStr);
     }
 }
 
@@ -3380,8 +3556,10 @@ function renderBugsTable(bugs) {
     tableBody.innerHTML = bugs.map(b => {
         const bugCode = b.bug_id || ('BUG-' + String(b.id).padStart(3, '0'));
         const severityClass = `badge-severity-${(b.severity || 'medium').toLowerCase()}`;
-        const statusClass = `badge-status-${(b.status || 'open').toLowerCase()}`;
-        const statusLabel = (b.status || 'open').replace('_', ' ').toUpperCase();
+        const rawStatus = (b.status || 'open').toLowerCase();
+        const statusSlug = rawStatus.replace(/[\s_]+/g, '_');
+        const statusClass = `badge-status-${statusSlug}`;
+        const statusLabel = rawStatus.replace(/[_]+/g, ' ').toUpperCase();
         const severityLabel = (b.severity || 'medium').toUpperCase();
 
         return `
@@ -3441,7 +3619,7 @@ window.openEditBugModal = function(bugId) {
     if (codeBadge) codeBadge.textContent = `${bugCode} • Module: ${(bug.module || 'general').toUpperCase()}`;
     if (createdBadge) createdBadge.textContent = `Reported: ${formatDate(bug.created_at)} by ${bug.reported_by || 'Staff'}`;
     if (titleDisplay) titleDisplay.textContent = bug.title;
-    if (statusSelect) statusSelect.value = (bug.status || 'open').toLowerCase();
+    if (statusSelect) statusSelect.value = (bug.status || 'open').toLowerCase().replace(/\s+/g, '_');
     if (severitySelect) severitySelect.value = (bug.severity || 'medium').toLowerCase();
     if (assignedInput) assignedInput.value = bug.assigned_to || '';
     if (fixDetailsInput) fixDetailsInput.value = bug.fix_details || '';
@@ -3481,14 +3659,21 @@ async function loadQualitySummary() {
         if (kpiPassRate) {
             kpiPassRate.textContent = testRun.total_tests
                 ? `${Math.round((testRun.passed_tests / testRun.total_tests) * 100)}%`
-                : (testRun.passRate ?? '100%');
+                : '—';
         }
 
         if (kpiTests) {
             kpiTests.textContent = testRun.total_tests
                 ? `${testRun.passed_tests}/${testRun.total_tests} passing`
-                : `${testRun.passed || 47}/${testRun.total || 47} passing`;
+                : 'Run npm test to record';
         }
+
+        const fmeaBadge = document.getElementById('qaFmeaAvgRpnBadge');
+        if (fmeaBadge && data.fmeaSummary) {
+            fmeaBadge.textContent = `Avg RPN: ${data.fmeaSummary.avgInitialRpn || 0} → ${data.fmeaSummary.avgRevisedRpn || 0}`;
+        }
+
+        renderBugDistributionChart(data.bugByModule || []);
 
         if (navBugsBadge) {
             const openBugs = metrics.openBugs ?? metrics.open ?? 0;
@@ -3727,4 +3912,868 @@ function exportAuditsToCsv() {
     const csvContent = [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
     downloadFile(csvContent, cleanFileName, 'text/csv;charset=utf-8;');
     showToast('Audit compliance trail exported to CSV.', 'success');
+}
+
+// =============================================================================
+// 14. EXTENDED PLATFORM FEATURES: RBAC, REVIEWS, BARCODES, PORTAL, RESERVATIONS,
+//     FINES, FMEA, NOTIFICATIONS, USERS, SUPER ADMIN, BACKUP & PRINT
+// =============================================================================
+
+function getNormalizedRole() {
+    const raw = (state.currentUser?.role || 'librarian').toLowerCase();
+    if (raw === 'admin' || raw === 'owner') return 'library_owner';
+    return raw;
+}
+
+function isTabAllowedForRole(tabId) {
+    const btn = document.querySelector(`.sidebar-nav .nav-item[data-tab="${tabId}"]`);
+    if (!btn) return true;
+    const rolesAttr = btn.getAttribute('data-roles');
+    if (!rolesAttr) return true;
+    return rolesAttr.split(',').map(s => s.trim()).includes(getNormalizedRole());
+}
+
+function applyRoleUI() {
+    const role = getNormalizedRole();
+    document.querySelectorAll('[data-roles]').forEach(el => {
+        const allowed = el.getAttribute('data-roles').split(',').map(s => s.trim());
+        el.classList.toggle('role-hidden', !allowed.includes(role));
+    });
+    return role;
+}
+
+function initExtendedPlatformFeatures() {
+    // Notifications Bell Toggle
+    const bellBtn = document.getElementById('notifBellBtn');
+    const panel = document.getElementById('notifPanel');
+    if (bellBtn && panel) {
+        bellBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            panel.classList.toggle('open');
+            if (panel.classList.contains('open')) loadNotifications();
+        });
+        document.addEventListener('click', (e) => {
+            if (!panel.contains(e.target) && e.target !== bellBtn) panel.classList.remove('open');
+        });
+    }
+
+    const sendRemindersBtn = document.getElementById('notifSendOverdueBtn');
+    if (sendRemindersBtn) {
+        sendRemindersBtn.addEventListener('click', sendOverdueReminders);
+    }
+
+    // Print Report PDF
+    const printReportBtn = document.getElementById('printReportBtn');
+    if (printReportBtn) {
+        printReportBtn.addEventListener('click', () => window.print());
+    }
+
+    // Book Review Submit
+    const addReviewForm = document.getElementById('addReviewForm');
+    if (addReviewForm) {
+        addReviewForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            if (!state.activeDetailBookId) return;
+            const rating = Number(document.getElementById('reviewRatingSelect')?.value || 5);
+            const comment = document.getElementById('reviewCommentInput')?.value.trim() || '';
+            try {
+                const res = await fetchApi(`/books/${state.activeDetailBookId}/reviews`, {
+                    method: 'POST',
+                    body: JSON.stringify({ rating, review_text: comment, comment })
+                });
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.error || 'Failed to post review');
+                document.getElementById('reviewCommentInput').value = '';
+                showToast('Book rating submitted!', 'success');
+                await loadBookReviews(state.activeDetailBookId);
+            } catch (err) {
+                showToast(err.message, 'danger');
+            }
+        });
+    }
+
+    // Edit Student Submit
+    const editStudentForm = document.getElementById('editStudentForm');
+    if (editStudentForm) {
+        editStudentForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const id = document.getElementById('editStudentDbId')?.value;
+            if (!id) return;
+            try {
+                const res = await fetchApi(`/students/${id}`, {
+                    method: 'PUT',
+                    body: JSON.stringify({
+                        student_id: document.getElementById('editStudentRollInput')?.value.trim(),
+                        name: document.getElementById('editStudentNameInput')?.value.trim(),
+                        email: document.getElementById('editStudentEmailInput')?.value.trim(),
+                        phone: document.getElementById('editStudentPhoneInput')?.value.trim(),
+                        department: document.getElementById('editStudentDeptInput')?.value.trim(),
+                        membership_status: document.getElementById('editStudentStatusSelect')?.value || 'active',
+                        reading_goal_books: Number(document.getElementById('editStudentGoalInput')?.value || 12)
+                    })
+                });
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.error || 'Failed to update student');
+                showToast('Student profile updated!', 'success');
+                closeModal('editStudentModal');
+                await loadStudentsData();
+            } catch (err) {
+                showToast(err.message, 'danger');
+            }
+        });
+    }
+
+    // Student Goal Form
+    const studentGoalForm = document.getElementById('studentGoalForm');
+    if (studentGoalForm) {
+        studentGoalForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const target = Number(document.getElementById('spGoalInput')?.value || 12);
+            try {
+                const res = await fetchApi('/student/reading-goal', {
+                    method: 'PUT',
+                    body: JSON.stringify({ reading_goal_books: target })
+                });
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.error || 'Failed to update goal');
+                showToast(`Reading goal updated to ${target} books!`, 'success');
+                await loadStudentPortal();
+            } catch (err) {
+                showToast(err.message, 'danger');
+            }
+        });
+    }
+
+    // Create Reservation Form
+    const createResForm = document.getElementById('createReservationForm');
+    if (createResForm) {
+        createResForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const student_id = document.getElementById('resStudentSelect')?.value;
+            const book_id = document.getElementById('resBookSelect')?.value;
+            if (!book_id) return showToast('Please select a book.', 'warning');
+            try {
+                const payload = { book_id: Number(book_id) };
+                if (student_id) payload.student_id = Number(student_id);
+                const res = await fetchApi('/reservations', { method: 'POST', body: JSON.stringify(payload) });
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.error || 'Failed to reserve book');
+                showToast('Book reservation queued successfully!', 'success');
+                await loadReservationsData();
+            } catch (err) {
+                showToast(err.message, 'danger');
+            }
+        });
+    }
+
+    // Refresh Buttons
+    document.getElementById('refreshStudentPortalBtn')?.addEventListener('click', loadStudentPortal);
+    document.getElementById('refreshReservationsBtn')?.addEventListener('click', loadReservationsData);
+    document.getElementById('refreshFinesBtn')?.addEventListener('click', loadFinesData);
+    document.getElementById('refreshSuperAdminBtn')?.addEventListener('click', loadSuperAdminOverview);
+    document.getElementById('exportFinesCsvBtn')?.addEventListener('click', exportFinesToCsv);
+    document.getElementById('exportFmeaCsvBtn')?.addEventListener('click', exportFmeaToCsv);
+
+    // FMEA Modal & Live RPN Preview
+    const openFmeaBtn = document.getElementById('openAddFmeaModalBtn');
+    if (openFmeaBtn) {
+        openFmeaBtn.addEventListener('click', () => openFmeaModal());
+    }
+    ['fmeaSeverity', 'fmeaOccurrence', 'fmeaDetection', 'fmeaNewSeverity', 'fmeaNewOccurrence', 'fmeaNewDetection'].forEach(id => {
+        document.getElementById(id)?.addEventListener('input', updateFmeaRpnPreviews);
+    });
+    const fmeaForm = document.getElementById('fmeaForm');
+    if (fmeaForm) {
+        fmeaForm.addEventListener('submit', saveFmeaForm);
+    }
+
+    // Staff Users Modal
+    document.getElementById('openAddUserModalBtn')?.addEventListener('click', () => openModal('addUserModal'));
+    document.getElementById('addUserForm')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        try {
+            const res = await fetchApi('/users', {
+                method: 'POST',
+                body: JSON.stringify({
+                    name: document.getElementById('newUserName')?.value.trim(),
+                    email: document.getElementById('newUserEmail')?.value.trim(),
+                    role: document.getElementById('newUserRole')?.value,
+                    password: document.getElementById('newUserPassword')?.value
+                })
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || 'Failed to create staff account');
+            showToast('Staff member added!', 'success');
+            e.target.reset();
+            closeModal('addUserModal');
+            await loadUsersData();
+        } catch (err) {
+            showToast(err.message, 'danger');
+        }
+    });
+
+    // Save Library Policies & JSON Backup
+    document.getElementById('saveSettingsBtn')?.addEventListener('click', saveLibrarySettings);
+    document.getElementById('downloadBackupBtn')?.addEventListener('click', downloadLibraryBackup);
+}
+
+function renderBookBarcodeSvg(code) {
+    const container = document.getElementById('detailBookBarcodeSvg');
+    const textEl = document.getElementById('detailBookBarcodeCode');
+    if (!container || !textEl) return;
+    textEl.textContent = code;
+    let bars = '';
+    let x = 2;
+    for (let i = 0; i < code.length; i++) {
+        const val = code.charCodeAt(i);
+        const w1 = (val % 3) + 1;
+        const w2 = ((val >> 2) % 2) + 1;
+        bars += `<rect x="${x}" y="0" width="${w1}" height="34" fill="#0F172A" />`;
+        x += w1 + w2 + 1;
+        bars += `<rect x="${x}" y="0" width="${w2}" height="34" fill="#0F172A" />`;
+        x += w2 + 2;
+    }
+    container.innerHTML = `<svg viewBox="0 0 ${Math.max(x + 2, 120)} 36" width="100%" height="36" aria-label="Book Barcode">${bars}</svg>`;
+}
+
+async function loadBookReviews(bookId) {
+    const listEl = document.getElementById('detailReviewsList');
+    const summaryEl = document.getElementById('detailReviewsSummary');
+    if (!listEl || !summaryEl) return;
+    try {
+        const res = await fetchApi(`/books/${bookId}/reviews`);
+        if (!res.ok) return;
+        const data = await res.json();
+        summaryEl.textContent = data.count > 0 ? `${data.averageRating} / 5 (${data.count} review${data.count === 1 ? '' : 's'})` : 'No ratings yet';
+        if (!data.reviews || data.reviews.length === 0) {
+            listEl.innerHTML = '<p class="text-muted text-xs m-0">No reader reviews yet. Be the first to rate this book.</p>';
+            return;
+        }
+        listEl.innerHTML = data.reviews.map(r => `
+            <div style="padding:0.45rem 0; border-bottom:1px solid var(--border-color);">
+                <div class="flex-between">
+                    <strong>${escapeHtml(r.reviewer_name || 'Member')}</strong>
+                    <span style="color:#D97706;">${'★'.repeat(r.rating)}${'☆'.repeat(5 - r.rating)}</span>
+                </div>
+                ${(r.review_text || r.comment) ? `<div class="text-secondary text-xs mt-1">${escapeHtml(r.review_text || r.comment)}</div>` : ''}
+            </div>
+        `).join('');
+    } catch (_) {}
+}
+
+window.openEditStudentModal = function(studentId) {
+    const s = state.students.find(x => x.id === studentId);
+    if (!s) return;
+    document.getElementById('editStudentDbId').value = s.id;
+    document.getElementById('editStudentRollInput').value = s.student_id || '';
+    document.getElementById('editStudentNameInput').value = s.name || '';
+    document.getElementById('editStudentEmailInput').value = s.email || '';
+    document.getElementById('editStudentPhoneInput').value = s.phone || '';
+    document.getElementById('editStudentDeptInput').value = s.department || '';
+    document.getElementById('editStudentStatusSelect').value = s.membership_status || 'active';
+    document.getElementById('editStudentGoalInput').value = s.reading_goal_books || 12;
+    openModal('editStudentModal');
+};
+
+window.toggleStudentStatus = async function(studentId, nextStatus) {
+    try {
+        const res = await fetchApi(`/students/${studentId}/status`, {
+            method: 'PATCH',
+            body: JSON.stringify({ membership_status: nextStatus })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Failed to update status');
+        showToast(`Student marked ${nextStatus}.`, 'success');
+        await loadStudentsData();
+    } catch (err) {
+        showToast(err.message, 'danger');
+    }
+};
+
+window.renewLoan = async function(issueId) {
+    try {
+        const res = await fetchApi(`/issues/${issueId}/renew`, { method: 'POST' });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Unable to renew loan');
+        showToast(data.message || 'Loan renewed successfully!', 'success');
+        await Promise.all([loadActiveLoans(), loadIssuesData(), loadStatsData()]);
+        if (state.currentTab === 'student-portal') await loadStudentPortal();
+    } catch (err) {
+        showToast(err.message, 'danger');
+    }
+};
+
+window.quickReserveBook = async function(bookId) {
+    if (getNormalizedRole() !== 'student') {
+        switchTab('reservations');
+        const sel = document.getElementById('resBookSelect');
+        if (sel) sel.value = String(bookId);
+        return;
+    }
+    try {
+        const res = await fetchApi('/reservations', {
+            method: 'POST',
+            body: JSON.stringify({ book_id: Number(bookId) })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Failed to reserve book');
+        showToast('Book reserved in queue!', 'success');
+        await loadNotifications();
+    } catch (err) {
+        showToast(err.message, 'danger');
+    }
+};
+
+async function loadStudentPortal() {
+    try {
+        const [portalRes, recsRes] = await Promise.all([
+            fetchApi('/student/portal'),
+            fetchApi('/recommendations')
+        ]);
+        if (!portalRes.ok) {
+            const err = await portalRes.json().catch(() => ({}));
+            throw new Error(err.error || 'Failed to load portal');
+        }
+        const data = await portalRes.json();
+        document.getElementById('spActiveCount').textContent = (data.activeLoans || []).length;
+        document.getElementById('spCompletedCount').textContent = data.goal?.completed || 0;
+        document.getElementById('spReservationCount').textContent = (data.reservations || []).filter(r => ['pending', 'notified', 'active'].includes(r.status)).length;
+        const pendingTotal = (data.fines || []).filter(f => f.status === 'pending').reduce((sum, f) => sum + Number(f.amount || 0), 0);
+        document.getElementById('spPendingFines').textContent = `₹${pendingTotal.toFixed(0)}`;
+
+        const target = Math.max(1, Number(data.goal?.target || 12));
+        const completed = Number(data.goal?.completed || 0);
+        const pct = Math.min(100, Math.round((completed / target) * 100));
+        document.getElementById('spGoalProgressLabel').textContent = `${completed} / ${target} Books`;
+        document.getElementById('spGoalPercentBadge').textContent = `${pct}%`;
+        document.getElementById('spGoalProgressBar').style.width = `${pct}%`;
+        document.getElementById('spGoalInput').value = target;
+
+        const tbody = document.getElementById('spLoansTbody');
+        const emptyEl = document.getElementById('spLoansEmptyState');
+        const combined = [...(data.activeLoans || []), ...(data.readingHistory || [])];
+        if (tbody) {
+            if (combined.length === 0) {
+                tbody.innerHTML = '';
+                emptyEl?.classList.remove('hidden');
+            } else {
+                emptyEl?.classList.add('hidden');
+                tbody.innerHTML = combined.map(l => `
+                    <tr>
+                        <td><strong>${escapeHtml(l.book_title)}</strong></td>
+                        <td>${escapeHtml(l.book_author || '')}</td>
+                        <td>${formatDate(l.issue_date)}</td>
+                        <td>${formatDate(l.due_date)}</td>
+                        <td><span class="badge ${l.return_date ? 'badge-success' : 'badge-warning'}">${l.return_date ? 'Returned' : 'Active'}</span></td>
+                        <td>${!l.return_date ? `<button class="btn btn-outline btn-xs" onclick="renewLoan(${l.id})">Renew</button>` : '—'}</td>
+                    </tr>
+                `).join('');
+            }
+        }
+
+        if (recsRes.ok) {
+            const recsData = await recsRes.json();
+            const grid = document.getElementById('studentRecsGrid');
+            if (grid) {
+                const list = recsData.recommendations || [];
+                grid.innerHTML = list.length === 0
+                    ? '<p class="text-sm text-muted">No recommendations available yet.</p>'
+                    : `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:0.75rem;">${list.map(b => `
+                        <div style="padding:0.75rem;border:1px solid var(--border-color);border-radius:var(--radius-md);cursor:pointer;" onclick="openBookDetailsModal(${b.id})">
+                            <strong style="display:block;font-size:0.86rem;">${escapeHtml(b.title)}</strong>
+                            <span class="text-xs text-muted">${escapeHtml(b.author)} &bull; ${escapeHtml(b.category)}</span>
+                        </div>
+                    `).join('')}</div>`;
+            }
+        }
+    } catch (err) {
+        showToast(err.message, 'danger');
+    }
+}
+
+async function loadReservationsData() {
+    try {
+        const stuGroup = document.getElementById('resStudentSelectGroup');
+        const stuSelect = document.getElementById('resStudentSelect');
+        const bookSelect = document.getElementById('resBookSelect');
+        const role = getNormalizedRole();
+        if (stuGroup) stuGroup.classList.toggle('hidden', role === 'student');
+
+        const [resResp, booksResp, stuResp] = await Promise.all([
+            fetchApi('/reservations'),
+            state.books.length ? Promise.resolve(null) : fetchApi('/books'),
+            role !== 'student' && !state.students.length ? fetchApi('/students') : Promise.resolve(null)
+        ]);
+        if (booksResp?.ok) state.books = await booksResp.json();
+        if (stuResp?.ok) state.students = await stuResp.json();
+
+        if (stuSelect && role !== 'student') {
+            stuSelect.innerHTML = state.students.map(s => `<option value="${s.id}">${escapeHtml(s.name)} (${escapeHtml(s.student_id)})</option>`).join('');
+        }
+        if (bookSelect) {
+            bookSelect.innerHTML = state.books.map(b => `<option value="${b.id}">${escapeHtml(b.title)} (${escapeHtml(b.status)})</option>`).join('');
+        }
+
+        const rawRes = resResp && resResp.ok ? await resResp.json() : [];
+        const list = Array.isArray(rawRes) ? rawRes : (rawRes.reservations || []);
+        state.reservations = list;
+        const badge = document.getElementById('navReservationsCount');
+        const activeStatuses = ['pending', 'notified', 'active'];
+        const activeCount = list.filter(r => activeStatuses.includes(r.status)).length;
+        if (badge) badge.textContent = activeCount;
+
+        const tbody = document.getElementById('reservationsTbody');
+        const emptyEl = document.getElementById('reservationsEmptyState');
+        if (!tbody) return;
+        if (list.length === 0) {
+            tbody.innerHTML = '';
+            emptyEl?.classList.remove('hidden');
+            return;
+        }
+        emptyEl?.classList.add('hidden');
+        tbody.innerHTML = list.map(r => {
+            const isOpen = activeStatuses.includes(r.status);
+            return `
+            <tr>
+                <td>#${r.id}</td>
+                <td><strong>${escapeHtml(r.book_title)}</strong></td>
+                <td>${escapeHtml(r.student_name)} (${escapeHtml(r.student_code)})</td>
+                <td>${formatDate(r.reserved_at)}</td>
+                <td><span class="badge ${isOpen ? 'badge-primary' : (r.status === 'fulfilled' ? 'badge-success' : 'badge-neutral')}">${escapeHtml(r.status.toUpperCase())}</span></td>
+                <td>${isOpen ? `<button class="btn btn-outline btn-xs" onclick="cancelReservation(${r.id})">Cancel</button>` : '—'}</td>
+            </tr>
+        `;
+        }).join('');
+    } catch (err) {
+        showToast(err.message, 'danger');
+    }
+}
+
+window.cancelReservation = async function(id) {
+    try {
+        const res = await fetchApi(`/reservations/${id}/cancel`, { method: 'PUT' });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Failed to cancel reservation');
+        showToast('Reservation cancelled.', 'info');
+        await loadReservationsData();
+    } catch (err) {
+        showToast(err.message, 'danger');
+    }
+};
+
+async function loadFinesData() {
+    try {
+        const res = await fetchApi('/fines');
+        if (!res.ok) throw new Error('Failed to load fines');
+        const rawFines = await res.json();
+        const fines = Array.isArray(rawFines) ? rawFines : (rawFines.fines || []);
+        state.fines = fines;
+
+        const pending = fines.filter(f => f.status === 'pending').reduce((s, f) => s + Number(f.amount || 0), 0);
+        const collected = fines.filter(f => f.status === 'paid').reduce((s, f) => s + Number(f.amount || 0), 0);
+        document.getElementById('fineKpiPending').textContent = `₹${pending.toFixed(0)}`;
+        document.getElementById('fineKpiCollected').textContent = `₹${collected.toFixed(0)}`;
+
+        const navCount = document.getElementById('navFinesCount');
+        if (navCount) navCount.textContent = fines.filter(f => f.status === 'pending').length;
+
+        const tbody = document.getElementById('finesTbody');
+        const emptyEl = document.getElementById('finesEmptyState');
+        if (!tbody) return;
+        if (fines.length === 0) {
+            tbody.innerHTML = '';
+            emptyEl?.classList.remove('hidden');
+            return;
+        }
+        emptyEl?.classList.add('hidden');
+        const isStaff = getNormalizedRole() !== 'student';
+        tbody.innerHTML = fines.map(f => `
+            <tr>
+                <td>#${f.id}</td>
+                <td>${escapeHtml(f.student_name)} (${escapeHtml(f.student_code)})</td>
+                <td><strong>${escapeHtml(f.book_title || 'Book')}</strong></td>
+                <td><strong>₹${Number(f.amount || 0).toFixed(0)}</strong></td>
+                <td><span class="badge ${f.status === 'paid' ? 'badge-success' : (f.status === 'waived' ? 'badge-neutral' : 'badge-danger')}">${escapeHtml(f.status.toUpperCase())}</span></td>
+                <td>${escapeHtml(f.reason || '')} <span class="text-xs text-muted">${formatDate(f.created_at)}</span></td>
+                <td>${(isStaff && f.status === 'pending') ? `
+                    <div class="flex-align-gap">
+                        <button class="btn btn-primary btn-xs" onclick="payFine(${f.id})">Mark Paid</button>
+                        <button class="btn btn-outline btn-xs" onclick="waiveFine(${f.id})">Waive</button>
+                    </div>` : '—'}
+                </td>
+            </tr>
+        `).join('');
+    } catch (err) {
+        showToast(err.message, 'danger');
+    }
+}
+
+window.payFine = async function(id) {
+    try {
+        const res = await fetchApi(`/fines/${id}/pay`, { method: 'POST' });
+        if (!res.ok) throw new Error('Failed to pay fine');
+        showToast('Fine marked as paid!', 'success');
+        await loadFinesData();
+    } catch (err) {
+        showToast(err.message, 'danger');
+    }
+};
+
+window.waiveFine = async function(id) {
+    try {
+        const res = await fetchApi(`/fines/${id}/waive`, { method: 'POST' });
+        if (!res.ok) throw new Error('Failed to waive fine');
+        showToast('Fine waived.', 'info');
+        await loadFinesData();
+    } catch (err) {
+        showToast(err.message, 'danger');
+    }
+};
+
+function exportFinesToCsv() {
+    if (!state.fines || state.fines.length === 0) return showToast('No fine records to export.', 'warning');
+    const rows = state.fines.map(f => [f.id, `"${escapeCsv(f.student_name)}"`, `"${escapeCsv(f.book_title)}"`, f.amount, f.status, `"${escapeCsv(f.reason || '')}"`].join(','));
+    downloadFile(['ID,Member,Book,Amount,Status,Reason', ...rows].join('\n'), `Fines_${new Date().toISOString().split('T')[0]}.csv`, 'text/csv;charset=utf-8;');
+}
+
+function getRpnClass(rpn) {
+    if (rpn >= 150) return 'rpn-critical';
+    if (rpn >= 80) return 'rpn-high';
+    if (rpn >= 40) return 'rpn-medium';
+    return 'rpn-low';
+}
+
+function renderBugDistributionChart(bugByModule) {
+    const container = document.getElementById('qaBugChartContainer');
+    if (!container) return;
+    if (!bugByModule || bugByModule.length === 0) {
+        container.innerHTML = '<p class="text-sm text-muted m-0">No defect distribution data yet. Report or filter defects below.</p>';
+        return;
+    }
+    const maxCount = Math.max(1, ...bugByModule.map(m => Number(m.count || 0)));
+    container.innerHTML = bugByModule.map(m => {
+        const count = Number(m.count || 0);
+        const pct = Math.round((count / maxCount) * 100);
+        return `
+            <div style="display:flex;align-items:center;gap:0.75rem;margin-bottom:0.5rem;">
+                <span style="width:120px;font-size:0.8rem;font-weight:600;text-transform:capitalize;">${escapeHtml(m.module || 'general')}</span>
+                <div style="flex:1;height:10px;background:var(--bg-muted);border-radius:999px;overflow:hidden;">
+                    <div style="width:${pct}%;height:100%;background:var(--secondary);border-radius:999px;"></div>
+                </div>
+                <span style="width:36px;text-align:right;font-size:0.8rem;font-weight:700;">${count}</span>
+            </div>
+        `;
+    }).join('');
+}
+
+function updateFmeaRpnPreviews() {
+    const s = Number(document.getElementById('fmeaSeverity')?.value || 1);
+    const o = Number(document.getElementById('fmeaOccurrence')?.value || 1);
+    const d = Number(document.getElementById('fmeaDetection')?.value || 1);
+    const ns = Number(document.getElementById('fmeaNewSeverity')?.value || 1);
+    const no = Number(document.getElementById('fmeaNewOccurrence')?.value || 1);
+    const nd = Number(document.getElementById('fmeaNewDetection')?.value || 1);
+    const p1 = document.getElementById('fmeaInitialRpnPreview');
+    const p2 = document.getElementById('fmeaRevisedRpnPreview');
+    if (p1) p1.textContent = `RPN: ${s * o * d}`;
+    if (p2) p2.textContent = `RPN: ${ns * no * nd}`;
+}
+
+async function loadFmeaData() {
+    try {
+        const res = await fetchApi('/fmea');
+        if (!res.ok) throw new Error('Failed to load FMEA data');
+        const data = await res.json();
+        const items = data.items || [];
+        state.fmeaItems = items;
+        const summary = data.summary || {};
+
+        document.getElementById('fmeaKpiTotal').textContent = summary.total ?? items.length;
+        document.getElementById('fmeaKpiInitialRpn').textContent = summary.avgInitialRpn ?? 0;
+        document.getElementById('fmeaKpiRevisedRpn').textContent = summary.avgRevisedRpn ?? 0;
+        document.getElementById('fmeaKpiReduction').textContent = `${summary.reductionPercent ?? 0}%`;
+
+        const tbody = document.getElementById('fmeaTbody');
+        const emptyEl = document.getElementById('fmeaEmptyState');
+        if (!tbody) return;
+        if (items.length === 0) {
+            tbody.innerHTML = '';
+            emptyEl?.classList.remove('hidden');
+            return;
+        }
+        emptyEl?.classList.add('hidden');
+        tbody.innerHTML = items.map(f => `
+            <tr>
+                <td><strong>${escapeHtml(f.affected_module)}</strong><div class="text-xs text-muted">${escapeHtml(f.process_name || '')}</div></td>
+                <td><strong>${escapeHtml(f.failure_mode)}</strong><div class="text-xs text-muted">${escapeHtml(f.effect || '')}</div></td>
+                <td>${f.severity} &times; ${f.occurrence} &times; ${f.detection}</td>
+                <td><span class="rpn-badge ${getRpnClass(f.rpn)}">${f.rpn}</span></td>
+                <td><span class="text-xs">${escapeHtml(f.mitigation || '—')}</span></td>
+                <td><span class="rpn-badge ${getRpnClass(f.revised_rpn || f.rpn)}">${f.revised_rpn || f.rpn}</span></td>
+                <td><span class="badge ${f.status === 'mitigated' ? 'badge-success' : 'badge-neutral'}">${escapeHtml((f.status || 'active').toUpperCase())}</span></td>
+                <td>
+                    <div class="flex-align-gap">
+                        <button class="btn btn-outline btn-xs" onclick="openFmeaModal(${f.id})">Edit</button>
+                        <button class="btn btn-outline btn-xs text-danger" onclick="deleteFmea(${f.id})">Delete</button>
+                    </div>
+                </td>
+            </tr>
+        `).join('');
+    } catch (err) {
+        showToast(err.message, 'danger');
+    }
+}
+
+window.openFmeaModal = function(id = null) {
+    const existing = id ? (state.fmeaItems || []).find(f => f.id === id) : null;
+    document.getElementById('fmeaEditId').value = existing ? existing.id : '';
+    document.getElementById('fmeaModuleInput').value = existing ? existing.affected_module : '';
+    document.getElementById('fmeaProcessInput').value = existing ? (existing.process_name || '') : '';
+    document.getElementById('fmeaFailureModeInput').value = existing ? existing.failure_mode : '';
+    document.getElementById('fmeaEffectInput').value = existing ? (existing.effect || '') : '';
+    document.getElementById('fmeaCauseInput').value = existing ? (existing.cause || '') : '';
+    document.getElementById('fmeaSeverity').value = existing ? existing.severity : 7;
+    document.getElementById('fmeaOccurrence').value = existing ? existing.occurrence : 5;
+    document.getElementById('fmeaDetection').value = existing ? existing.detection : 4;
+    document.getElementById('fmeaNewSeverity').value = existing ? (existing.new_severity || 3) : 3;
+    document.getElementById('fmeaNewOccurrence').value = existing ? (existing.new_occurrence || 2) : 2;
+    document.getElementById('fmeaNewDetection').value = existing ? (existing.new_detection || 2) : 2;
+    document.getElementById('fmeaMitigationInput').value = existing ? (existing.mitigation || '') : '';
+    document.getElementById('fmeaStatusSelect').value = existing ? (existing.status || 'active') : 'active';
+    updateFmeaRpnPreviews();
+    openModal('fmeaModal');
+};
+
+async function saveFmeaForm(e) {
+    e.preventDefault();
+    const id = document.getElementById('fmeaEditId')?.value;
+    const payload = {
+        affected_module: document.getElementById('fmeaModuleInput')?.value.trim(),
+        process_name: document.getElementById('fmeaProcessInput')?.value.trim(),
+        failure_mode: document.getElementById('fmeaFailureModeInput')?.value.trim(),
+        effect: document.getElementById('fmeaEffectInput')?.value.trim(),
+        cause: document.getElementById('fmeaCauseInput')?.value.trim(),
+        severity: Number(document.getElementById('fmeaSeverity')?.value),
+        occurrence: Number(document.getElementById('fmeaOccurrence')?.value),
+        detection: Number(document.getElementById('fmeaDetection')?.value),
+        new_severity: Number(document.getElementById('fmeaNewSeverity')?.value),
+        new_occurrence: Number(document.getElementById('fmeaNewOccurrence')?.value),
+        new_detection: Number(document.getElementById('fmeaNewDetection')?.value),
+        mitigation: document.getElementById('fmeaMitigationInput')?.value.trim(),
+        status: document.getElementById('fmeaStatusSelect')?.value || 'active'
+    };
+    try {
+        const res = await fetchApi(id ? `/fmea/${id}` : '/fmea', {
+            method: id ? 'PUT' : 'POST',
+            body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Failed to save FMEA entry');
+        showToast('FMEA risk item saved!', 'success');
+        closeModal('fmeaModal');
+        await loadFmeaData();
+    } catch (err) {
+        showToast(err.message, 'danger');
+    }
+}
+
+window.deleteFmea = async function(id) {
+    try {
+        const res = await fetchApi(`/fmea/${id}`, { method: 'DELETE' });
+        if (!res.ok) throw new Error('Failed to delete FMEA item');
+        showToast('FMEA item removed.', 'info');
+        await loadFmeaData();
+    } catch (err) {
+        showToast(err.message, 'danger');
+    }
+};
+
+function exportFmeaToCsv() {
+    if (!state.fmeaItems || state.fmeaItems.length === 0) return showToast('No FMEA records to export.', 'warning');
+    const rows = state.fmeaItems.map(f => [`"${escapeCsv(f.affected_module)}"`, `"${escapeCsv(f.failure_mode)}"`, f.severity, f.occurrence, f.detection, f.rpn, `"${escapeCsv(f.mitigation || '')}"`, f.revised_rpn || f.rpn, f.status].join(','));
+    downloadFile(['Module,Failure Mode,S,O,D,Initial RPN,Mitigation,Residual RPN,Status', ...rows].join('\n'), `FMEA_RPN_${new Date().toISOString().split('T')[0]}.csv`, 'text/csv;charset=utf-8;');
+}
+
+async function loadUsersData() {
+    try {
+        const res = await fetchApi('/users');
+        if (!res.ok) throw new Error('Failed to load users');
+        const rawUsers = await res.json();
+        const users = Array.isArray(rawUsers) ? rawUsers : (rawUsers.users || []);
+        const tbody = document.getElementById('usersTbody');
+        if (!tbody) return;
+        tbody.innerHTML = users.map(u => {
+            const active = Number(u.is_active ?? 1) === 1;
+            return `
+                <tr>
+                    <td>#${u.id}</td>
+                    <td><strong>${escapeHtml(u.name)}</strong></td>
+                    <td>${escapeHtml(u.email)}</td>
+                    <td><span class="badge badge-primary">${escapeHtml(u.role)}</span></td>
+                    <td><span class="badge ${active ? 'badge-success' : 'badge-danger'}">${active ? 'Active' : 'Suspended'}</span></td>
+                    <td>${u.last_login_at ? formatDate(u.last_login_at) : '—'}</td>
+                    <td><button class="btn btn-outline btn-xs" onclick="toggleUserStatus(${u.id}, ${active ? 0 : 1})">${active ? 'Deactivate' : 'Activate'}</button></td>
+                </tr>
+            `;
+        }).join('');
+    } catch (err) {
+        showToast(err.message, 'danger');
+    }
+}
+
+window.toggleUserStatus = async function(id, isActive) {
+    try {
+        const res = await fetchApi(`/users/${id}/status`, { method: 'PATCH', body: JSON.stringify({ is_active: Boolean(isActive) }) });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Failed to update account');
+        showToast('Account status updated.', 'success');
+        await loadUsersData();
+    } catch (err) {
+        showToast(err.message, 'danger');
+    }
+};
+
+async function loadSuperAdminOverview() {
+    try {
+        const res = await fetchApi('/admin/overview');
+        if (!res.ok) throw new Error('Failed to load Super Admin overview');
+        const data = await res.json();
+        document.getElementById('saTotalLibraries').textContent = data.kpis?.totalLibraries ?? 0;
+        document.getElementById('saActiveLibraries').textContent = data.kpis?.activeLibraries ?? 0;
+        document.getElementById('saTotalUsers').textContent = data.kpis?.totalUsers ?? 0;
+        document.getElementById('saTotalBooks').textContent = data.kpis?.totalBooks ?? 0;
+
+        const tbody = document.getElementById('superLibrariesTbody');
+        if (tbody) {
+            tbody.innerHTML = (data.libraries || []).map(l => {
+                const isAct = (l.status || 'active') === 'active';
+                return `
+                    <tr>
+                        <td>#${l.id}</td>
+                        <td><strong>${escapeHtml(l.name)}</strong></td>
+                        <td>${l.user_count}</td>
+                        <td>${l.book_count}</td>
+                        <td>${l.student_count}</td>
+                        <td><span class="badge ${isAct ? 'badge-success' : 'badge-danger'}">${escapeHtml((l.status || 'active').toUpperCase())}</span></td>
+                        <td><button class="btn btn-outline btn-xs" onclick="toggleLibraryStatus(${l.id}, '${isAct ? 'suspended' : 'active'}')">${isAct ? 'Suspend' : 'Activate'}</button></td>
+                    </tr>
+                `;
+            }).join('');
+        }
+    } catch (err) {
+        showToast(err.message, 'danger');
+    }
+}
+
+window.toggleLibraryStatus = async function(id, status) {
+    try {
+        const res = await fetchApi(`/admin/libraries/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status }) });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Failed to toggle library status');
+        showToast(`Library marked ${status}.`, 'success');
+        await loadSuperAdminOverview();
+    } catch (err) {
+        showToast(err.message, 'danger');
+    }
+};
+
+async function loadLibrarySettings() {
+    try {
+        const res = await fetchApi('/settings');
+        if (!res.ok) return;
+        const raw = await res.json();
+        const s = raw.settings || raw;
+        state.loanDays = Number(s.default_loan_days || 14);
+        localStorage.setItem('hslibrary_loan_days', String(state.loanDays));
+        const loanEl = document.getElementById('settingLoanDays');
+        const rateEl = document.getElementById('settingDailyFineRate');
+        const graceEl = document.getElementById('settingGraceDays');
+        const maxBkEl = document.getElementById('settingMaxBooks');
+        const maxRnEl = document.getElementById('settingMaxRenewals');
+        if (loanEl) loanEl.value = String(s.default_loan_days || 14);
+        if (rateEl) rateEl.value = s.daily_fine_rate ?? 5;
+        if (graceEl) graceEl.value = s.grace_period_days ?? 0;
+        if (maxBkEl) maxBkEl.value = s.max_books_per_student ?? 5;
+        if (maxRnEl) maxRnEl.value = s.max_renewals ?? 2;
+    } catch (_) {}
+}
+
+async function saveLibrarySettings() {
+    try {
+        const payload = {
+            default_loan_days: Number(document.getElementById('settingLoanDays')?.value || 14),
+            daily_fine_rate: Number(document.getElementById('settingDailyFineRate')?.value || 5),
+            grace_period_days: Number(document.getElementById('settingGraceDays')?.value || 0),
+            max_books_per_student: Number(document.getElementById('settingMaxBooks')?.value || 5),
+            max_renewals: Number(document.getElementById('settingMaxRenewals')?.value || 2)
+        };
+        const res = await fetchApi('/settings', { method: 'PUT', body: JSON.stringify(payload) });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Failed to save settings');
+        state.loanDays = payload.default_loan_days;
+        localStorage.setItem('hslibrary_loan_days', String(state.loanDays));
+        showToast('Library circulation policies saved to database!', 'success');
+    } catch (err) {
+        showToast(err.message, 'danger');
+    }
+}
+
+async function downloadLibraryBackup() {
+    try {
+        const res = await fetchApi('/admin/backup');
+        if (!res.ok) throw new Error('Failed to export backup');
+        const data = await res.json();
+        downloadFile(JSON.stringify(data, null, 2), `HS_Library_Backup_${new Date().toISOString().split('T')[0]}.json`, 'application/json;charset=utf-8;');
+        showToast('Database snapshot exported successfully.', 'success');
+    } catch (err) {
+        showToast(err.message, 'danger');
+    }
+}
+
+async function loadNotifications() {
+    try {
+        const res = await fetchApi('/notifications');
+        if (!res.ok) return;
+        const data = await res.json();
+        const badge = document.getElementById('notifCountBadge');
+        const listEl = document.getElementById('notifList');
+        const items = data.notifications || [];
+        const unread = data.unreadCount !== undefined ? Number(data.unreadCount) : items.filter(n => !n.is_read).length;
+        if (badge) {
+            badge.textContent = unread;
+            badge.classList.toggle('hidden', unread === 0);
+        }
+        if (listEl) {
+            if (items.length === 0) {
+                listEl.innerHTML = '<div class="p-4 text-center text-muted text-sm">No notifications yet.</div>';
+                return;
+            }
+            listEl.innerHTML = items.map(n => `
+                <div class="notif-item ${n.is_read ? '' : 'unread'}" onclick="markNotifRead(${n.id})">
+                    <strong>${escapeHtml(n.title)}</strong>
+                    <div class="text-xs text-secondary mt-1">${escapeHtml(n.message)}</div>
+                    <div class="text-xs text-muted mt-1">${formatDate(n.created_at)}</div>
+                </div>
+            `).join('');
+        }
+    } catch (_) {}
+}
+
+window.markNotifRead = async function(id) {
+    try {
+        await fetchApi(`/notifications/${id}/read`, { method: 'PUT' });
+        await loadNotifications();
+    } catch (_) {}
+};
+
+async function sendOverdueReminders() {
+    try {
+        const res = await fetchApi('/notifications/overdue-reminders', { method: 'POST' });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Failed to generate reminders');
+        showToast(data.message || 'Reminders generated.', 'success');
+        await loadNotifications();
+    } catch (err) {
+        showToast(err.message, 'danger');
+    }
 }

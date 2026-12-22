@@ -40,29 +40,16 @@
 
                 <!-- 1. SIGN IN FORM -->
                 <div class="auth-tab-content active" id="authSignInPane">
-                    <div class="demo-creds-box" id="demoCredsBox" style="background: rgba(99, 102, 241, 0.08); border: 1px solid rgba(99, 102, 241, 0.25); border-radius: 8px; padding: 12px 14px; margin-bottom: 16px;">
-                        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;">
-                            <span style="font-weight: 600; font-size: 0.88rem; color: #6366f1; display: flex; align-items: center; gap: 6px;">
-                                <i data-lucide="sparkles" style="width: 15px; height: 15px;"></i> Quick Demo Account
-                            </span>
-                            <button type="button" id="quickDemoBtn" class="btn btn-sm" style="background: #4f46e5; color: #fff; padding: 4px 10px; font-size: 0.78rem; border-radius: 6px; border: none; cursor: pointer; font-weight: 500;">
-                                ⚡ Auto-Fill & Sign In
-                            </button>
-                        </div>
-                        <div style="font-size: 0.8rem; color: var(--text-muted, #94a3b8); line-height: 1.4;">
-                            <span><strong>Email:</strong> <code style="background: rgba(0,0,0,0.1); padding: 2px 5px; border-radius: 4px;">librarian@hslibrary.edu</code></span> &nbsp;|&nbsp;
-                            <span><strong>Password:</strong> <code style="background: rgba(0,0,0,0.1); padding: 2px 5px; border-radius: 4px;">Admin@123</code></span>
-                        </div>
-                    </div>
+                    <div class="auth-alert" id="loginAlert" role="alert"></div>
 
                     <form id="loginForm" novalidate>
                         <div class="form-group">
-                            <label for="loginLibraryName">Library Name <span style="font-size: 0.8em; opacity: 0.7; font-weight: normal;">(Optional)</span></label>
+                            <label for="loginLibraryName">Library Name <span style="font-size: 0.8em; opacity: 0.75; font-weight: normal;">(Optional)</span></label>
                             <div class="input-with-icon">
                                 <i data-lucide="landmark" class="input-icon"></i>
-                                <input type="text" id="loginLibraryName" class="form-input" placeholder="e.g. HS Central Library" autocomplete="organization">
+                                <input type="text" id="loginLibraryName" class="form-input" placeholder="Auto-detected from account" autocomplete="organization">
                             </div>
-                            <span class="field-hint">Auto-detected from your librarian account.</span>
+                            <span class="field-hint">Leave blank to sign in automatically across libraries.</span>
                         </div>
 
                         <div class="form-group">
@@ -104,20 +91,50 @@
                     </div>
                 </div>
 
-                <!-- 2. REGISTER NEW LIBRARY FORM -->
+                <!-- 2. REGISTER ACCOUNT / LIBRARY FORM -->
                 <div class="auth-tab-content" id="authRegisterPane">
+                    <div class="auth-alert" id="registerAlert" role="alert"></div>
+
                     <form id="registerForm" novalidate>
                         <div class="form-group">
+                            <label for="regRoleSelect" class="required">Account Role</label>
+                            <select id="regRoleSelect" class="form-select" required>
+                                <option value="library_owner">Library Owner (Create New Library)</option>
+                                <option value="librarian">Librarian (Join Existing Library)</option>
+                                <option value="student">Student / Member (Join Existing Library)</option>
+                            </select>
+                        </div>
+
+                        <div class="form-group" id="regNewLibraryGroup">
                             <label for="regLibraryName" class="required">New Library Name</label>
                             <div class="input-with-icon">
                                 <i data-lucide="landmark" class="input-icon"></i>
-                                <input type="text" id="regLibraryName" class="form-input" placeholder="e.g. St. Xavier Technical Institute" required autocomplete="organization">
+                                <input type="text" id="regLibraryName" class="form-input" placeholder="e.g. St. Xavier Technical Institute" autocomplete="organization">
                             </div>
                             <span class="field-hint">Unique name for your institutional branch.</span>
                         </div>
 
+                        <div class="form-group hidden" id="regJoinLibraryGroup">
+                            <label for="regExistingLibrarySelect" class="required">Select Library</label>
+                            <select id="regExistingLibrarySelect" class="form-select">
+                                <option value="">Loading libraries...</option>
+                            </select>
+                            <span class="field-hint">Choose an active registered library to join.</span>
+                        </div>
+
+                        <div class="form-row-2 hidden" id="regStudentFieldsGroup">
+                            <div class="form-group">
+                                <label for="regStudentId">Student Roll ID (Optional)</label>
+                                <input type="text" id="regStudentId" class="form-input" placeholder="e.g. STU-2026-001">
+                            </div>
+                            <div class="form-group">
+                                <label for="regDepartment">Department</label>
+                                <input type="text" id="regDepartment" class="form-input" placeholder="e.g. Computer Science" value="General">
+                            </div>
+                        </div>
+
                         <div class="form-group">
-                            <label for="regLibrarianName" class="required">Librarian Full Name</label>
+                            <label for="regLibrarianName" class="required">Full Name</label>
                             <div class="input-with-icon">
                                 <i data-lucide="user" class="input-icon"></i>
                                 <input type="text" id="regLibrarianName" class="form-input" placeholder="e.g. Dr. Arthur Pendelton" required autocomplete="name">
@@ -165,7 +182,7 @@
 
                         <button type="submit" class="btn btn-primary w-full btn-lg auth-submit-btn" id="registerSubmitBtn">
                             <i data-lucide="building-2"></i>
-                            <span>Register Library & Create Account</span>
+                            <span>Create Account</span>
                         </button>
                     </form>
 
@@ -298,50 +315,78 @@
 
             <!-- Navigation Links -->
             <nav class="sidebar-nav" aria-label="Main Navigation">
-                <div class="nav-group-title">MAIN CIRCULATION</div>
-                <button class="nav-item active" data-tab="dashboard">
+                <div class="nav-group-title">PORTAL &amp; CIRCULATION</div>
+                <button class="nav-item active" data-tab="dashboard" data-roles="super_admin,library_owner,librarian">
                     <i data-lucide="layout-dashboard"></i>
                     <span>Dashboard</span>
                 </button>
-                <button class="nav-item" data-tab="books">
+                <button class="nav-item role-hidden" data-tab="student-portal" data-roles="student">
+                    <i data-lucide="user-round"></i>
+                    <span>My Student Portal</span>
+                </button>
+                <button class="nav-item role-hidden" data-tab="superadmin" data-roles="super_admin">
+                    <i data-lucide="globe"></i>
+                    <span>Super Admin Console</span>
+                </button>
+                <button class="nav-item" data-tab="books" data-roles="super_admin,library_owner,librarian,student">
                     <i data-lucide="book-copy"></i>
                     <span>Books Catalog</span>
                     <span class="nav-counter" id="navBooksCount">0</span>
                 </button>
-                <button class="nav-item" data-tab="students">
+                <button class="nav-item" data-tab="students" data-roles="super_admin,library_owner,librarian">
                     <i data-lucide="graduation-cap"></i>
-                    <span>Students Directory</span>
+                    <span>Students &amp; Members</span>
                     <span class="nav-counter" id="navStudentsCount">0</span>
                 </button>
-                <button class="nav-item" data-tab="circulation">
+                <button class="nav-item" data-tab="circulation" data-roles="super_admin,library_owner,librarian">
                     <i data-lucide="arrow-left-right"></i>
-                    <span>Issue & Return</span>
+                    <span>Issue &amp; Return</span>
                 </button>
-                <button class="nav-item" data-tab="history">
+                <button class="nav-item" data-tab="reservations" data-roles="super_admin,library_owner,librarian,student">
+                    <i data-lucide="bookmark-check"></i>
+                    <span>Reservations</span>
+                    <span class="nav-counter" id="navReservationsCount">0</span>
+                </button>
+                <button class="nav-item" data-tab="fines" data-roles="super_admin,library_owner,librarian,student">
+                    <i data-lucide="wallet"></i>
+                    <span>Fine Management</span>
+                    <span class="nav-counter" id="navFinesCount">0</span>
+                </button>
+                <button class="nav-item" data-tab="history" data-roles="super_admin,library_owner,librarian">
                     <i data-lucide="history"></i>
                     <span>Transaction History</span>
                 </button>
 
-                <div class="nav-group-title">AUDIT & SYSTEM</div>
-                <button class="nav-item" data-tab="reports">
+                <div class="nav-group-title" data-roles="super_admin,library_owner,librarian">QUALITY &amp; TQM</div>
+                <button class="nav-item" data-tab="reports" data-roles="super_admin,library_owner,librarian">
                     <i data-lucide="bar-chart-3"></i>
-                    <span>Reports & Analytics</span>
+                    <span>Reports &amp; Analytics</span>
                 </button>
-                <button class="nav-item" data-tab="bugs">
+                <button class="nav-item" data-tab="bugs" data-roles="super_admin,library_owner,librarian">
                     <i data-lucide="shield-alert"></i>
-                    <span>Quality & Bug Tracker</span>
+                    <span>Quality &amp; Bug Tracker</span>
                     <span class="nav-counter" id="navBugsCount">0</span>
                 </button>
-                <button class="nav-item" data-tab="audits">
+                <button class="nav-item" data-tab="fmea" data-roles="super_admin,library_owner,librarian">
+                    <i data-lucide="gauge"></i>
+                    <span>FMEA &amp; RPN</span>
+                </button>
+                <button class="nav-item" data-tab="audits" data-roles="super_admin,library_owner,librarian">
                     <i data-lucide="file-check-2"></i>
                     <span>Audit &amp; Compliance Logs</span>
                     <span class="nav-counter" id="navAuditsCount">0</span>
                 </button>
-                <button class="nav-item" data-tab="about">
+
+                <div class="nav-group-title">SYSTEM &amp; ACCOUNT</div>
+                <button class="nav-item" data-tab="users" data-roles="super_admin,library_owner">
+                    <i data-lucide="users"></i>
+                    <span>Staff &amp; Users</span>
+                </button>
+                <button class="nav-item" data-tab="about" data-roles="super_admin,library_owner,librarian,student">
                     <i data-lucide="info"></i>
                     <span>About HS Library</span>
                 </button>
-                <button class="nav-item" data-tab="settings">
+                <button class="nav-item" data-tab="settings" data-roles="super_admin,library_owner,librarian,student">
                     <i data-lucide="settings"></i>
                     <span>System Settings</span>
                 </button>
@@ -401,13 +446,32 @@
                         <span id="dateText">Today</span>
                     </div>
 
+                    <!-- Notifications Bell -->
+                    <div class="notif-wrap" id="notifWrap">
+                        <button class="icon-btn" id="notifBellBtn" aria-label="Notifications" title="Notifications">
+                            <i data-lucide="bell"></i>
+                            <span class="notif-badge hidden" id="notifCountBadge">0</span>
+                        </button>
+                        <div class="notif-panel" id="notifPanel">
+                            <div class="notif-panel-header">
+                                <strong class="text-sm">Notifications</strong>
+                                <div class="flex-align-gap">
+                                    <button type="button" class="btn btn-outline btn-xs" id="notifSendOverdueBtn" data-roles="super_admin,library_owner,librarian" title="Generate due/overdue reminders">Reminders</button>
+                                </div>
+                            </div>
+                            <div class="notif-list" id="notifList">
+                                <div class="p-4 text-center text-muted text-sm">No notifications yet.</div>
+                            </div>
+                        </div>
+                    </div>
+
                     <!-- Theme Toggle -->
                     <button class="icon-btn theme-toggle" id="themeToggleBtn" aria-label="Toggle light and dark mode" title="Toggle Theme">
                         <i data-lucide="moon" id="themeIcon"></i>
                     </button>
 
                     <!-- Primary Action Shortcut -->
-                    <button class="btn btn-primary btn-sm header-action-btn" id="headerQuickIssueBtn">
+                    <button class="btn btn-primary btn-sm header-action-btn" id="headerQuickIssueBtn" data-roles="super_admin,library_owner,librarian">
                         <i data-lucide="arrow-right-left"></i>
                         <span>Quick Issue</span>
                     </button>
@@ -1036,9 +1100,13 @@
                             <p class="section-desc">Audited metrics, loan frequencies, borrower leaderboards, and category statistics</p>
                         </div>
                         <div class="section-actions">
+                            <button class="btn btn-outline" id="printReportBtn">
+                                <i data-lucide="printer"></i>
+                                <span>Print / Save PDF</span>
+                            </button>
                             <button class="btn btn-outline" id="exportReportsCsvBtn">
                                 <i data-lucide="file-spreadsheet"></i>
-                                <span>Export Executive Report</span>
+                                <span>Export Excel CSV</span>
                             </button>
                         </div>
                     </div>
@@ -1222,7 +1290,7 @@
                                     </div>
                                     <div class="spec-item">
                                         <span class="spec-label">Design System</span>
-                                        <span class="spec-value">Deep Indigo / Violet Editorial SaaS</span>
+                                        <span class="spec-value">Deep Navy &amp; Teal Enterprise SaaS</span>
                                     </div>
                                     <div class="spec-item">
                                         <span class="spec-label">Version</span>
@@ -1301,16 +1369,39 @@
 
                                 <div class="setting-item">
                                     <div>
-                                        <h4 class="setting-name">Default Loan Duration</h4>
+                                        <h4 class="setting-name">Default Loan Duration (Days)</h4>
                                         <p class="setting-desc">Checkout window before a loan is flagged overdue.</p>
                                     </div>
                                     <div class="setting-control">
                                         <select id="settingLoanDays" class="form-input sm-input">
-                                            <option value="7">7 Days (1 Week)</option>
-                                            <option value="14" selected>14 Days (2 Weeks - Standard)</option>
-                                            <option value="21">21 Days (3 Weeks)</option>
-                                            <option value="30">30 Days (1 Month)</option>
+                                            <option value="7">7 Days</option>
+                                            <option value="14" selected>14 Days (Standard)</option>
+                                            <option value="21">21 Days</option>
+                                            <option value="30">30 Days</option>
                                         </select>
+                                    </div>
+                                </div>
+
+                                <div class="setting-item" data-roles="super_admin,library_owner,librarian">
+                                    <div>
+                                        <h4 class="setting-name">Daily Overdue Fine Rate</h4>
+                                        <p class="setting-desc">Charge per overdue day after grace period.</p>
+                                    </div>
+                                    <div class="setting-control">
+                                        <input type="number" id="settingDailyFineRate" class="form-input sm-input" min="0" max="500" step="1" value="5">
+                                    </div>
+                                </div>
+
+                                <div class="setting-item" data-roles="super_admin,library_owner,librarian">
+                                    <div>
+                                        <h4 class="setting-name">Grace Period &amp; Max Borrow Quota</h4>
+                                        <p class="setting-desc">Grace days / Max active books / Max renewals per loan.</p>
+                                    </div>
+                                    <div class="flex-align-gap">
+                                        <input type="number" id="settingGraceDays" class="form-input sm-input" style="width:72px" min="0" max="15" value="0" title="Grace Days">
+                                        <input type="number" id="settingMaxBooks" class="form-input sm-input" style="width:72px" min="1" max="25" value="5" title="Max Active Books">
+                                        <input type="number" id="settingMaxRenewals" class="form-input sm-input" style="width:72px" min="0" max="10" value="2" title="Max Renewals">
+                                        <button class="btn btn-primary btn-sm" id="saveSettingsBtn">Save Policies</button>
                                     </div>
                                 </div>
                             </div>
@@ -1362,6 +1453,10 @@
                                     <button class="btn btn-outline btn-sm" id="downloadSchemaBtn">
                                         <i data-lucide="file-code"></i>
                                         <span>Download MySQL Workbench schema.sql</span>
+                                    </button>
+                                    <button class="btn btn-primary btn-sm" id="downloadBackupBtn" data-roles="super_admin,library_owner">
+                                        <i data-lucide="database-backup"></i>
+                                        <span>Export Library JSON Backup</span>
                                     </button>
                                 </div>
                             </div>
@@ -1438,12 +1533,26 @@
                                 <i data-lucide="shield-check" class="text-accent"></i>
                             </div>
                             <div class="kpi-content">
-                                <span class="kpi-label">Automated Test Pass Rate</span>
+                                <span class="kpi-label">Automated Test Coverage</span>
                                 <div class="kpi-val-row">
-                                    <h3 class="kpi-value" id="qaKpiTestPassRate">100%</h3>
-                                    <span class="kpi-subtext" id="qaKpiTestsCount">47/47 passing</span>
+                                    <h3 class="kpi-value" id="qaKpiTestPassRate">—</h3>
+                                    <span class="kpi-subtext" id="qaKpiTestsCount">Run npm test to verify</span>
                                 </div>
                             </div>
+                        </div>
+                    </div>
+
+                    <!-- Defect Breakdown Chart Card -->
+                    <div class="card mb-4">
+                        <div class="card-header flex-between">
+                            <div>
+                                <h3 class="card-title">Quality Analytics &amp; Module Distribution</h3>
+                                <p class="card-subtitle">Live defect breakdown and FMEA risk reduction summary</p>
+                            </div>
+                            <span class="badge badge-neutral" id="qaFmeaAvgRpnBadge">Avg RPN: —</span>
+                        </div>
+                        <div class="card-body">
+                            <div id="qaBugChartContainer" class="svg-chart-wrap text-muted text-sm">Loading quality analytics...</div>
                         </div>
                     </div>
 
@@ -1566,8 +1675,8 @@
                                         <span class="tqm-icon"><i data-lucide="play-circle"></i></span>
                                         <h4>3. Automated Regression Test Suite</h4>
                                     </div>
-                                    <p class="tqm-desc">47 automated unit &amp; integration tests runnable natively via <code>npm test</code>. Validates auth tokens, multi-tenant library isolation, book inventory mutations, circulation lifecycle, and defect operations.</p>
-                                    <div class="tqm-tag">47/47 Passing (100%) &bull; 0 Dependencies</div>
+                                    <p class="tqm-desc">Isolated integration &amp; unit test suite runnable natively via <code>npm test</code>. Validates auth tokens, RBAC, multi-tenant library isolation, book inventory, circulation, FMEA, and defect lifecycle.</p>
+                                    <div class="tqm-tag">Isolated Test DB &bull; Zero Production Mutation</div>
                                 </div>
 
                                 <div class="tqm-card">
@@ -1785,6 +1894,421 @@
                     </div>
                 </section>
 
+                <!-- TAB 11: STUDENT SELF-SERVICE PORTAL -->
+                <section class="tab-pane" id="pane-student-portal">
+                    <div class="section-header">
+                        <div>
+                            <h2 class="section-title">My Student Library Portal</h2>
+                            <p class="section-desc">Track your active loans, due dates, reading goal progress, reservations, and fines</p>
+                        </div>
+                        <div class="section-actions">
+                            <button class="btn btn-primary" id="refreshStudentPortalBtn">
+                                <i data-lucide="refresh-cw"></i>
+                                <span>Refresh Portal</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="stats-grid">
+                        <div class="stat-card">
+                            <div class="stat-icon-wrap primary"><i data-lucide="book-open"></i></div>
+                            <div class="stat-info">
+                                <span class="stat-label">Active Issued Books</span>
+                                <h3 class="stat-value" id="spActiveCount">0</h3>
+                            </div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-icon-wrap success"><i data-lucide="check-circle"></i></div>
+                            <div class="stat-info">
+                                <span class="stat-label">Books Completed</span>
+                                <h3 class="stat-value" id="spCompletedCount">0</h3>
+                            </div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-icon-wrap info"><i data-lucide="bookmark"></i></div>
+                            <div class="stat-info">
+                                <span class="stat-label">Active Reservations</span>
+                                <h3 class="stat-value" id="spReservationCount">0</h3>
+                            </div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-icon-wrap warning"><i data-lucide="wallet"></i></div>
+                            <div class="stat-info">
+                                <span class="stat-label">Pending Fines</span>
+                                <h3 class="stat-value" id="spPendingFines">₹0</h3>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Reading Goal & Personalized Recommendations -->
+                    <div class="dashboard-row mt-4">
+                        <div class="card col-span-5">
+                            <div class="card-header">
+                                <div>
+                                    <h3 class="card-title">Annual Reading Goal</h3>
+                                    <p class="card-subtitle" id="spGoalSubtitle">Set and track your reading milestone</p>
+                                </div>
+                            </div>
+                            <div class="card-body">
+                                <div class="flex-between">
+                                    <strong id="spGoalProgressLabel">0 / 12 Books</strong>
+                                    <span class="badge badge-primary" id="spGoalPercentBadge">0%</span>
+                                </div>
+                                <div class="goal-progress-track">
+                                    <div class="goal-progress-fill" id="spGoalProgressBar" style="width: 0%;"></div>
+                                </div>
+                                <form id="studentGoalForm" class="flex-align-gap mt-3">
+                                    <input type="number" id="spGoalInput" class="form-input sm-input" min="1" max="200" value="12" style="width:100px" required>
+                                    <button type="submit" class="btn btn-primary btn-sm">Update Goal</button>
+                                </form>
+                            </div>
+                        </div>
+
+                        <div class="card col-span-7">
+                            <div class="card-header">
+                                <div>
+                                    <h3 class="card-title">Recommended Books For You</h3>
+                                    <p class="card-subtitle" id="spRecsSubtitle">Tailored suggestions from catalog &amp; borrowing history</p>
+                                </div>
+                            </div>
+                            <div class="card-body" id="studentRecsGrid">
+                                <p class="text-sm text-muted">Loading recommendations...</p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Student Active Loans -->
+                    <div class="card mt-4">
+                        <div class="card-header">
+                            <h3 class="card-title">My Active Borrowed Books &amp; History</h3>
+                        </div>
+                        <div class="card-body p-0">
+                            <div class="table-responsive">
+                                <table class="data-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Book Title</th>
+                                            <th>Author</th>
+                                            <th>Issue Date</th>
+                                            <th>Due Date</th>
+                                            <th>Status</th>
+                                            <th>Action</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="spLoansTbody"></tbody>
+                                </table>
+                            </div>
+                            <div class="empty-state hidden p-4" id="spLoansEmptyState">
+                                <h4>No Borrowed Books</h4>
+                                <p>Explore the catalog and borrow or reserve your first book!</p>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- TAB 12: RESERVATIONS QUEUE -->
+                <section class="tab-pane" id="pane-reservations">
+                    <div class="section-header">
+                        <div>
+                            <h2 class="section-title">Book Reservations &amp; Hold Queue</h2>
+                            <p class="section-desc">Reserve unavailable volumes and notify members automatically upon return</p>
+                        </div>
+                        <div class="section-actions">
+                            <button class="btn btn-outline" id="refreshReservationsBtn">
+                                <i data-lucide="refresh-cw"></i>
+                                <span>Refresh</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="card mb-4">
+                        <div class="card-header">
+                            <h3 class="card-title">Place New Book Reservation</h3>
+                        </div>
+                        <div class="card-body">
+                            <form id="createReservationForm" class="form-row-2" novalidate>
+                                <div class="form-group" id="resStudentSelectGroup">
+                                    <label for="resStudentSelect" class="required">Select Student</label>
+                                    <select id="resStudentSelect" class="form-select"></select>
+                                </div>
+                                <div class="form-group">
+                                    <label for="resBookSelect" class="required">Select Book</label>
+                                    <select id="resBookSelect" class="form-select" required></select>
+                                </div>
+                                <div class="form-group" style="display:flex;align-items:flex-end;">
+                                    <button type="submit" class="btn btn-primary" id="submitReservationBtn">
+                                        <i data-lucide="bookmark-plus"></i>
+                                        <span>Reserve Book</span>
+                                    </button>
+                                </div>
+                            </form>
+                        </div>
+                    </div>
+
+                    <div class="card p-0">
+                        <div class="table-responsive">
+                            <table class="data-table">
+                                <thead>
+                                    <tr>
+                                        <th>Queue ID</th>
+                                        <th>Book Title</th>
+                                        <th>Member</th>
+                                        <th>Reserved On</th>
+                                        <th>Status</th>
+                                        <th>Actions</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="reservationsTbody"></tbody>
+                            </table>
+                        </div>
+                        <div class="empty-state hidden" id="reservationsEmptyState">
+                            <div class="empty-icon"><i data-lucide="bookmark"></i></div>
+                            <h4>No Reservations Found</h4>
+                            <p>There are no active book reservations in the queue.</p>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- TAB 13: FINE MANAGEMENT -->
+                <section class="tab-pane" id="pane-fines">
+                    <div class="section-header">
+                        <div>
+                            <h2 class="section-title">Overdue Fine Management</h2>
+                            <p class="section-desc">Track calculated late return fines, payments, and authorized fee waivers</p>
+                        </div>
+                        <div class="section-actions">
+                            <button class="btn btn-outline" id="exportFinesCsvBtn">
+                                <i data-lucide="download"></i>
+                                <span>Export Fines CSV</span>
+                            </button>
+                            <button class="btn btn-primary" id="refreshFinesBtn">
+                                <i data-lucide="refresh-cw"></i>
+                                <span>Refresh</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="stats-grid mb-4">
+                        <div class="stat-card">
+                            <div class="stat-icon-wrap danger"><i data-lucide="alert-circle"></i></div>
+                            <div class="stat-info">
+                                <span class="stat-label">Pending Fines Total</span>
+                                <h3 class="stat-value" id="fineKpiPending">₹0</h3>
+                            </div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-icon-wrap success"><i data-lucide="check-circle-2"></i></div>
+                            <div class="stat-info">
+                                <span class="stat-label">Collected Fines</span>
+                                <h3 class="stat-value" id="fineKpiCollected">₹0</h3>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="card p-0">
+                        <div class="table-responsive">
+                            <table class="data-table">
+                                <thead>
+                                    <tr>
+                                        <th>Fine #</th>
+                                        <th>Member</th>
+                                        <th>Book Title</th>
+                                        <th>Amount</th>
+                                        <th>Status</th>
+                                        <th>Reason / Date</th>
+                                        <th>Actions</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="finesTbody"></tbody>
+                            </table>
+                        </div>
+                        <div class="empty-state hidden" id="finesEmptyState">
+                            <div class="empty-icon"><i data-lucide="wallet"></i></div>
+                            <h4>No Fines Recorded</h4>
+                            <p>All returned books are within their scheduled return window.</p>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- TAB 14: FMEA & RPN ANALYSIS -->
+                <section class="tab-pane" id="pane-fmea">
+                    <div class="section-header">
+                        <div>
+                            <h2 class="section-title">FMEA &amp; Risk Priority Number (RPN) Matrix</h2>
+                            <p class="section-desc">Module-wise Failure Mode &amp; Effects Analysis (RPN = Severity &times; Occurrence &times; Detection)</p>
+                        </div>
+                        <div class="section-actions">
+                            <button class="btn btn-outline" id="exportFmeaCsvBtn">
+                                <i data-lucide="download"></i>
+                                <span>Export FMEA CSV</span>
+                            </button>
+                            <button class="btn btn-primary" id="openAddFmeaModalBtn">
+                                <i data-lucide="plus"></i>
+                                <span>Add Failure Mode</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="stats-grid mb-4">
+                        <div class="stat-card">
+                            <div class="stat-icon-wrap primary"><i data-lucide="layers"></i></div>
+                            <div class="stat-info">
+                                <span class="stat-label">Tracked Failure Modes</span>
+                                <h3 class="stat-value" id="fmeaKpiTotal">0</h3>
+                            </div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-icon-wrap danger"><i data-lucide="trending-up"></i></div>
+                            <div class="stat-info">
+                                <span class="stat-label">Avg Initial RPN</span>
+                                <h3 class="stat-value" id="fmeaKpiInitialRpn">0</h3>
+                            </div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-icon-wrap success"><i data-lucide="trending-down"></i></div>
+                            <div class="stat-info">
+                                <span class="stat-label">Avg Residual RPN</span>
+                                <h3 class="stat-value" id="fmeaKpiRevisedRpn">0</h3>
+                            </div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-icon-wrap info"><i data-lucide="shield-check"></i></div>
+                            <div class="stat-info">
+                                <span class="stat-label">Risk Reduction</span>
+                                <h3 class="stat-value" id="fmeaKpiReduction">0%</h3>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="card p-0">
+                        <div class="table-responsive">
+                            <table class="data-table">
+                                <thead>
+                                    <tr>
+                                        <th>Module &amp; Process</th>
+                                        <th>Failure Mode &amp; Effect</th>
+                                        <th>S &times; O &times; D</th>
+                                        <th>Initial RPN</th>
+                                        <th>Mitigation Control</th>
+                                        <th>Residual RPN</th>
+                                        <th>Status</th>
+                                        <th>Actions</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="fmeaTbody"></tbody>
+                            </table>
+                        </div>
+                        <div class="empty-state hidden" id="fmeaEmptyState">
+                            <h4>No FMEA Records</h4>
+                            <p>Add a failure mode to track Severity, Occurrence, Detection, and RPN controls.</p>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- TAB 15: STAFF & USERS MANAGEMENT -->
+                <section class="tab-pane" id="pane-users">
+                    <div class="section-header">
+                        <div>
+                            <h2 class="section-title">Staff &amp; Member Account Directory</h2>
+                            <p class="section-desc">Manage library owners, librarians, and student login accounts for your library</p>
+                        </div>
+                        <div class="section-actions">
+                            <button class="btn btn-primary" id="openAddUserModalBtn">
+                                <i data-lucide="user-plus"></i>
+                                <span>Add Staff Member</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="card p-0">
+                        <div class="table-responsive">
+                            <table class="data-table">
+                                <thead>
+                                    <tr>
+                                        <th>ID</th>
+                                        <th>Name</th>
+                                        <th>Email</th>
+                                        <th>Role</th>
+                                        <th>Status</th>
+                                        <th>Last Login</th>
+                                        <th>Action</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="usersTbody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- TAB 16: SUPER ADMIN MULTI-LIBRARY CONSOLE -->
+                <section class="tab-pane" id="pane-superadmin">
+                    <div class="section-header">
+                        <div>
+                            <h2 class="section-title">Super Admin Platform Overview</h2>
+                            <p class="section-desc">Cross-tenant governance, library tenant lifecycle, and system activity telemetry</p>
+                        </div>
+                        <div class="section-actions">
+                            <button class="btn btn-primary" id="refreshSuperAdminBtn">
+                                <i data-lucide="refresh-cw"></i>
+                                <span>Refresh Platform Stats</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="stats-grid mb-4">
+                        <div class="stat-card">
+                            <div class="stat-icon-wrap primary"><i data-lucide="building-2"></i></div>
+                            <div class="stat-info">
+                                <span class="stat-label">Total Libraries</span>
+                                <h3 class="stat-value" id="saTotalLibraries">0</h3>
+                            </div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-icon-wrap success"><i data-lucide="check-circle"></i></div>
+                            <div class="stat-info">
+                                <span class="stat-label">Active Libraries</span>
+                                <h3 class="stat-value" id="saActiveLibraries">0</h3>
+                            </div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-icon-wrap info"><i data-lucide="users"></i></div>
+                            <div class="stat-info">
+                                <span class="stat-label">Registered Platform Users</span>
+                                <h3 class="stat-value" id="saTotalUsers">0</h3>
+                            </div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-icon-wrap warning"><i data-lucide="book-copy"></i></div>
+                            <div class="stat-info">
+                                <span class="stat-label">Total Books Across Tenants</span>
+                                <h3 class="stat-value" id="saTotalBooks">0</h3>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="card mb-4 p-0">
+                        <div class="card-header">
+                            <h3 class="card-title">Registered Libraries</h3>
+                        </div>
+                        <div class="table-responsive">
+                            <table class="data-table">
+                                <thead>
+                                    <tr>
+                                        <th>ID</th>
+                                        <th>Library Name</th>
+                                        <th>Users</th>
+                                        <th>Books</th>
+                                        <th>Students</th>
+                                        <th>Status</th>
+                                        <th>Action</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="superLibrariesTbody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </section>
+
 
             </main>
         </div>
@@ -1912,9 +2436,16 @@
                         </div>
                     </div>
 
-                    <div class="form-group">
-                        <label for="bookIsbnInput">ISBN (Optional)</label>
-                        <input type="text" id="bookIsbnInput" class="form-input" placeholder="e.g. 978-0134494166">
+                    <div class="form-row-2">
+                        <div class="form-group">
+                            <label for="bookIsbnInput">ISBN (Optional)</label>
+                            <input type="text" id="bookIsbnInput" class="form-input" placeholder="e.g. 978-0134494166">
+                        </div>
+
+                        <div class="form-group">
+                            <label for="bookPublisherInput">Publisher (Optional)</label>
+                            <input type="text" id="bookPublisherInput" class="form-input" placeholder="e.g. O'Reilly Media">
+                        </div>
                     </div>
 
                     <div class="form-row-2">
@@ -1924,9 +2455,26 @@
                         </div>
 
                         <div class="form-group">
+                            <label for="bookRackInput">Rack / Bay</label>
+                            <input type="text" id="bookRackInput" class="form-input" placeholder="e.g. Rack R-1" value="Rack-01">
+                        </div>
+                    </div>
+
+                    <div class="form-row-2">
+                        <div class="form-group">
                             <label for="bookYearInput">Publication Year</label>
                             <input type="number" id="bookYearInput" class="form-input" min="1800" max="2099" value="2023">
                         </div>
+
+                        <div class="form-group">
+                            <label for="bookCopiesInput">Total Physical Copies</label>
+                            <input type="number" id="bookCopiesInput" class="form-input" min="1" max="500" value="1">
+                        </div>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="bookBarcodeInput">Barcode / QR Identifier (Auto-generated if empty)</label>
+                        <input type="text" id="bookBarcodeInput" class="form-input" placeholder="e.g. HSL-B1024">
                     </div>
 
                     <div class="form-group">
@@ -2040,9 +2588,15 @@
                         </div>
                     </div>
 
-                    <div class="form-group">
-                        <label for="editBookIsbnInput">ISBN</label>
-                        <input type="text" id="editBookIsbnInput" class="form-input">
+                    <div class="form-row-2">
+                        <div class="form-group">
+                            <label for="editBookIsbnInput">ISBN</label>
+                            <input type="text" id="editBookIsbnInput" class="form-input">
+                        </div>
+                        <div class="form-group">
+                            <label for="editBookPublisherInput">Publisher</label>
+                            <input type="text" id="editBookPublisherInput" class="form-input">
+                        </div>
                     </div>
 
                     <div class="form-row-2">
@@ -2050,10 +2604,31 @@
                             <label for="editBookShelfInput">Shelf Location</label>
                             <input type="text" id="editBookShelfInput" class="form-input">
                         </div>
+                        <div class="form-group">
+                            <label for="editBookRackInput">Rack / Bay</label>
+                            <input type="text" id="editBookRackInput" class="form-input">
+                        </div>
+                    </div>
 
+                    <div class="form-row-2">
+                        <div class="form-group">
+                            <label for="editBookCopiesInput">Total Copies</label>
+                            <input type="number" id="editBookCopiesInput" class="form-input" min="1" max="500" value="1">
+                        </div>
+                        <div class="form-group">
+                            <label for="editBookAvailableCopiesInput">Available Copies</label>
+                            <input type="number" id="editBookAvailableCopiesInput" class="form-input" min="0" max="500" value="1">
+                        </div>
+                    </div>
+
+                    <div class="form-row-2">
                         <div class="form-group">
                             <label for="editBookYearInput">Publication Year</label>
                             <input type="number" id="editBookYearInput" class="form-input" min="1800" max="2099">
+                        </div>
+                        <div class="form-group">
+                            <label for="editBookBarcodeInput">Barcode / QR Code</label>
+                            <input type="text" id="editBookBarcodeInput" class="form-input">
                         </div>
                     </div>
 
@@ -2098,6 +2673,10 @@
                         <div class="book-details-badges" id="bookDetailsBadges">
                             <!-- Language and Status badges -->
                         </div>
+                        <div class="barcode-box" id="detailBookBarcodeWrap">
+                            <div id="detailBookBarcodeSvg"></div>
+                            <span class="barcode-code-text" id="detailBookBarcodeCode">—</span>
+                        </div>
                     </div>
 
                     <!-- Right: Metadata & Synopsis -->
@@ -2119,12 +2698,20 @@
                                 <span class="meta-val" id="detailBookIsbn">—</span>
                             </div>
                             <div class="meta-item">
-                                <span class="meta-label">Shelf Location</span>
+                                <span class="meta-label">Publisher</span>
+                                <span class="meta-val" id="detailBookPublisher">—</span>
+                            </div>
+                            <div class="meta-item">
+                                <span class="meta-label">Shelf &amp; Rack</span>
                                 <span class="meta-val" id="detailBookShelf">—</span>
                             </div>
                             <div class="meta-item">
                                 <span class="meta-label">Publication Year</span>
                                 <span class="meta-val" id="detailBookYear">—</span>
+                            </div>
+                            <div class="meta-item">
+                                <span class="meta-label">Copies Stock</span>
+                                <span class="meta-val" id="detailBookCopies">—</span>
                             </div>
                             <div class="meta-item">
                                 <span class="meta-label">Availability</span>
@@ -2146,16 +2733,40 @@
                                 <!-- Borrower details -->
                             </div>
                         </div>
+
+                        <!-- Ratings & Reviews -->
+                        <div class="mt-4 pt-3 border-t">
+                            <div class="flex-between mb-2">
+                                <h4 class="text-sm m-0">Reader Ratings &amp; Reviews</h4>
+                                <span class="badge badge-neutral" id="detailReviewsSummary">No ratings yet</span>
+                            </div>
+                            <div id="detailReviewsList" class="mb-3 text-sm"></div>
+                            <form id="addReviewForm" class="flex-align-gap flex-wrap">
+                                <select id="reviewRatingSelect" class="form-select sm-input" style="width:120px" required>
+                                    <option value="5">5 Stars</option>
+                                    <option value="4">4 Stars</option>
+                                    <option value="3">3 Stars</option>
+                                    <option value="2">2 Stars</option>
+                                    <option value="1">1 Star</option>
+                                </select>
+                                <input type="text" id="reviewCommentInput" class="form-input flex-1" placeholder="Write a quick review...">
+                                <button type="submit" class="btn btn-outline btn-sm">Submit Review</button>
+                            </form>
+                        </div>
                     </div>
                 </div>
             </div>
             <div class="modal-footer">
                 <button type="button" class="btn btn-outline" data-close-modal="bookDetailsModal">Close</button>
-                <button type="button" class="btn btn-outline" id="detailEditBookBtn">
+                <button type="button" class="btn btn-outline" id="detailReserveBookBtn">
+                    <i data-lucide="bookmark-plus"></i>
+                    <span>Reserve</span>
+                </button>
+                <button type="button" class="btn btn-outline" id="detailEditBookBtn" data-roles="super_admin,library_owner,librarian">
                     <i data-lucide="edit-3"></i>
                     <span>Edit Book</span>
                 </button>
-                <button type="button" class="btn btn-primary" id="detailIssueBookBtn">
+                <button type="button" class="btn btn-primary" id="detailIssueBookBtn" data-roles="super_admin,library_owner,librarian">
                     <i data-lucide="arrow-right-left"></i>
                     <span>Issue Book</span>
                 </button>
@@ -2465,6 +3076,208 @@
                             <span>Save Changes</span>
                         </button>
                     </div>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- 9. Edit Student Modal -->
+    <div class="modal-backdrop" id="editStudentModal" role="dialog" aria-modal="true" aria-labelledby="editStudentModalTitle">
+        <div class="modal-dialog">
+            <div class="modal-header">
+                <div class="flex-align-gap">
+                    <div class="modal-icon warning"><i data-lucide="user-cog"></i></div>
+                    <div>
+                        <h3 class="modal-title" id="editStudentModalTitle">Edit Student / Member</h3>
+                        <p class="modal-subtitle">Update member contact information, status, and reading goal</p>
+                    </div>
+                </div>
+                <button class="modal-close" data-close-modal="editStudentModal" aria-label="Close modal">
+                    <i data-lucide="x"></i>
+                </button>
+            </div>
+            <form id="editStudentForm" novalidate>
+                <input type="hidden" id="editStudentDbId">
+                <div class="modal-body">
+                    <div class="form-row-2">
+                        <div class="form-group">
+                            <label for="editStudentRollInput" class="required">Student ID</label>
+                            <input type="text" id="editStudentRollInput" class="form-input" required>
+                        </div>
+                        <div class="form-group">
+                            <label for="editStudentNameInput" class="required">Full Name</label>
+                            <input type="text" id="editStudentNameInput" class="form-input" required>
+                        </div>
+                    </div>
+                    <div class="form-row-2">
+                        <div class="form-group">
+                            <label for="editStudentEmailInput">Email</label>
+                            <input type="email" id="editStudentEmailInput" class="form-input">
+                        </div>
+                        <div class="form-group">
+                            <label for="editStudentPhoneInput">Phone</label>
+                            <input type="tel" id="editStudentPhoneInput" class="form-input">
+                        </div>
+                    </div>
+                    <div class="form-row-2">
+                        <div class="form-group">
+                            <label for="editStudentDeptInput">Department</label>
+                            <input type="text" id="editStudentDeptInput" class="form-input">
+                        </div>
+                        <div class="form-group">
+                            <label for="editStudentStatusSelect">Membership Status</label>
+                            <select id="editStudentStatusSelect" class="form-select">
+                                <option value="active">Active</option>
+                                <option value="inactive">Inactive / Deactivated</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label for="editStudentGoalInput">Annual Reading Goal (Books)</label>
+                        <input type="number" id="editStudentGoalInput" class="form-input" min="1" max="200" value="12">
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline" data-close-modal="editStudentModal">Cancel</button>
+                    <button type="submit" class="btn btn-primary" id="saveEditStudentBtn">
+                        <i data-lucide="save"></i>
+                        <span>Save Changes</span>
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- 10. FMEA Failure Mode Modal -->
+    <div class="modal-backdrop" id="fmeaModal" role="dialog" aria-modal="true" aria-labelledby="fmeaModalTitle">
+        <div class="modal-dialog modal-lg">
+            <div class="modal-header">
+                <div class="flex-align-gap">
+                    <div class="modal-icon primary"><i data-lucide="gauge"></i></div>
+                    <div>
+                        <h3 class="modal-title" id="fmeaModalTitle">Failure Mode &amp; RPN Entry</h3>
+                        <p class="modal-subtitle">Calculate RPN = Severity (1-10) &times; Occurrence (1-10) &times; Detection (1-10)</p>
+                    </div>
+                </div>
+                <button class="modal-close" data-close-modal="fmeaModal" aria-label="Close modal">
+                    <i data-lucide="x"></i>
+                </button>
+            </div>
+            <form id="fmeaForm" novalidate>
+                <input type="hidden" id="fmeaEditId">
+                <div class="modal-body">
+                    <div class="form-row-2">
+                        <div class="form-group">
+                            <label for="fmeaModuleInput" class="required">Affected Module</label>
+                            <input type="text" id="fmeaModuleInput" class="form-input" placeholder="e.g. Circulation" required>
+                        </div>
+                        <div class="form-group">
+                            <label for="fmeaProcessInput">Process Name</label>
+                            <input type="text" id="fmeaProcessInput" class="form-input" placeholder="e.g. Return & Fine Check">
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label for="fmeaFailureModeInput" class="required">Failure Mode Description</label>
+                        <input type="text" id="fmeaFailureModeInput" class="form-input" required placeholder="What could fail?">
+                    </div>
+                    <div class="form-row-2">
+                        <div class="form-group">
+                            <label for="fmeaEffectInput">Potential Effect</label>
+                            <input type="text" id="fmeaEffectInput" class="form-input" placeholder="Impact on library operation">
+                        </div>
+                        <div class="form-group">
+                            <label for="fmeaCauseInput">Root Cause</label>
+                            <input type="text" id="fmeaCauseInput" class="form-input" placeholder="Underlying cause">
+                        </div>
+                    </div>
+                    <div class="form-row-2">
+                        <div class="form-group">
+                            <label>Initial Ratings (S / O / D)</label>
+                            <div class="flex-align-gap">
+                                <input type="number" id="fmeaSeverity" class="form-input" min="1" max="10" value="7" title="Severity" required>
+                                <input type="number" id="fmeaOccurrence" class="form-input" min="1" max="10" value="5" title="Occurrence" required>
+                                <input type="number" id="fmeaDetection" class="form-input" min="1" max="10" value="4" title="Detection" required>
+                                <span class="badge badge-neutral" id="fmeaInitialRpnPreview">RPN: 140</span>
+                            </div>
+                        </div>
+                        <div class="form-group">
+                            <label>Revised After Mitigation (S' / O' / D')</label>
+                            <div class="flex-align-gap">
+                                <input type="number" id="fmeaNewSeverity" class="form-input" min="1" max="10" value="3" title="New Severity">
+                                <input type="number" id="fmeaNewOccurrence" class="form-input" min="1" max="10" value="2" title="New Occurrence">
+                                <input type="number" id="fmeaNewDetection" class="form-input" min="1" max="10" value="2" title="New Detection">
+                                <span class="badge badge-success" id="fmeaRevisedRpnPreview">RPN: 12</span>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="form-row-2">
+                        <div class="form-group">
+                            <label for="fmeaMitigationInput">Mitigation / Prevention Action</label>
+                            <input type="text" id="fmeaMitigationInput" class="form-input" placeholder="Control implemented">
+                        </div>
+                        <div class="form-group">
+                            <label for="fmeaStatusSelect">Status</label>
+                            <select id="fmeaStatusSelect" class="form-select">
+                                <option value="active">Active Monitoring</option>
+                                <option value="mitigated">Mitigated</option>
+                                <option value="closed">Closed</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline" data-close-modal="fmeaModal">Cancel</button>
+                    <button type="submit" class="btn btn-primary" id="saveFmeaBtn">
+                        <i data-lucide="check"></i>
+                        <span>Save FMEA Entry</span>
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- 11. Add Staff User Modal -->
+    <div class="modal-backdrop" id="addUserModal" role="dialog" aria-modal="true" aria-labelledby="addUserModalTitle">
+        <div class="modal-dialog">
+            <div class="modal-header">
+                <div class="flex-align-gap">
+                    <div class="modal-icon primary"><i data-lucide="user-plus"></i></div>
+                    <div>
+                        <h3 class="modal-title" id="addUserModalTitle">Create Staff Account</h3>
+                        <p class="modal-subtitle">Provision a Librarian or Library Owner account under this library</p>
+                    </div>
+                </div>
+                <button class="modal-close" data-close-modal="addUserModal" aria-label="Close modal">
+                    <i data-lucide="x"></i>
+                </button>
+            </div>
+            <form id="addUserForm" novalidate>
+                <div class="modal-body">
+                    <div class="form-group">
+                        <label for="newUserName" class="required">Full Name</label>
+                        <input type="text" id="newUserName" class="form-input" required>
+                    </div>
+                    <div class="form-group">
+                        <label for="newUserEmail" class="required">Email Address</label>
+                        <input type="email" id="newUserEmail" class="form-input" required>
+                    </div>
+                    <div class="form-row-2">
+                        <div class="form-group">
+                            <label for="newUserRole" class="required">Role</label>
+                            <select id="newUserRole" class="form-select">
+                                <option value="librarian">Librarian</option>
+                                <option value="library_owner">Library Owner</option>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label for="newUserPassword" class="required">Initial Password</label>
+                            <input type="password" id="newUserPassword" class="form-input" required minlength="8" placeholder="Min. 8 chars">
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline" data-close-modal="addUserModal">Cancel</button>
+                    <button type="submit" class="btn btn-primary" id="saveNewUserBtn">Create Account</button>
                 </div>
             </form>
         </div>
