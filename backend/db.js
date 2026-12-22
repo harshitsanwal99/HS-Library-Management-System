@@ -58,45 +58,56 @@ function resolveSqlitePath() {
     return path.join(__dirname, `${DB_NAME}.db`);
 }
 
+const BASELINE_FMEA_SEED = [
+    ['Account loss on Render free-tier restart', 'Existing users cannot log in repeatedly', 'Ephemeral filesystem resets local SQLite file', 'Authentication', 'POST /api/auth/login', 9, 8, 6, 432, 'Configured cloud MySQL DATABASE_URL + /var/data disk detection', 9, 1, 2, 18, 'Mitigated'],
+    ['SQLite crash on undefined parameters', 'API returns 500 error on optional inputs', 'node:sqlite rejects JS undefined in prepare().run()', 'Database', 'db.query & db.transaction', 8, 7, 5, 280, 'Sanitized all undefined params to NULL in db.js', 8, 1, 1, 8, 'Mitigated'],
+    ['Bug filter case/underscore mismatch', 'Status filter returns 0 bugs when records exist', 'UI sent in_progress while DB stored In Progress', 'Bug Tracker', 'GET /api/bugs', 6, 8, 6, 288, 'Normalized query filters using LOWER() and underscore mapping', 6, 1, 1, 6, 'Mitigated'],
+    ['Double issue or partial stock update', 'Two patrons hold same copy; stock out of sync', 'Sequential non-atomic queries without rollback', 'Circulation', 'POST /api/issues', 9, 5, 6, 270, 'Atomic db.transaction() with available_copies lock check', 9, 1, 1, 9, 'Mitigated'],
+    ['Invalid ISBN or publication year saved', 'Catalog sorting and bibliographic lookups fail', 'Unchecked user text input submitted directly', 'Books Catalog', 'POST /api/books', 6, 7, 6, 252, 'Poka-Yoke ISBN-10/13 checksum & boundary validation', 6, 1, 2, 12, 'Mitigated'],
+    ['Missing audit trail of mutations', 'Unable to trace record edits or deletions', 'No audit_logs table or action hooks existed', 'Audit Logs', 'GET /api/audit-logs', 7, 8, 7, 392, 'Added indexed audit_logs table and logAudit() middleware hooks', 7, 1, 2, 14, 'Mitigated']
+];
+
 /**
  * Initialize database connection and run safe multi-library migrations
  */
 async function initDatabase() {
-    // 1. Attempt MySQL connection
-    try {
-        const mysql = require('mysql2/promise');
-        const testConn = await mysql.createConnection({
-            host: DB_HOST,
-            port: DB_PORT,
-            user: DB_USER,
-            password: DB_PASSWORD,
-            connectTimeout: 2500
-        });
+    // 1. Attempt MySQL connection (unless FORCE_SQLITE is set for isolated testing)
+    if (process.env.FORCE_SQLITE !== 'true') {
+        try {
+            const mysql = require('mysql2/promise');
+            const testConn = await mysql.createConnection({
+                host: DB_HOST,
+                port: DB_PORT,
+                user: DB_USER,
+                password: DB_PASSWORD,
+                connectTimeout: 2500
+            });
 
-        await testConn.query(`CREATE DATABASE IF NOT EXISTS \`${DB_NAME}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
-        await testConn.end();
+            await testConn.query(`CREATE DATABASE IF NOT EXISTS \`${DB_NAME}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+            await testConn.end();
 
-        mysqlPool = mysql.createPool({
-            host: DB_HOST,
-            port: DB_PORT,
-            user: DB_USER,
-            password: DB_PASSWORD,
-            database: DB_NAME,
-            waitForConnections: true,
-            connectionLimit: 10,
-            queueLimit: 0
-        });
+            mysqlPool = mysql.createPool({
+                host: DB_HOST,
+                port: DB_PORT,
+                user: DB_USER,
+                password: DB_PASSWORD,
+                database: DB_NAME,
+                waitForConnections: true,
+                connectionLimit: 10,
+                queueLimit: 0
+            });
 
-        activeDbType = 'mysql';
-        dbStatusMessage = `Connected to MySQL database [${DB_NAME}] on ${DB_HOST}:${DB_PORT}`;
-        console.log(`[HS Library DB] ${dbStatusMessage}`);
+            activeDbType = 'mysql';
+            dbStatusMessage = `Connected to MySQL database [${DB_NAME}] on ${DB_HOST}:${DB_PORT}`;
+            console.log(`[HS Library DB] ${dbStatusMessage}`);
 
-        // Ensure multi-tenant MySQL tables and migrations exist
-        await runMySQLMigrations();
-        return;
-    } catch (mysqlErr) {
-        console.warn(`[HS Library DB] MySQL not reachable on ${DB_HOST}:${DB_PORT} (${mysqlErr.code || mysqlErr.message}).`);
-        console.log(`[HS Library DB] Activating persistent zero-config Relational SQLite engine for zero-downtime operation.`);
+            // Ensure multi-tenant MySQL tables and migrations exist
+            await runMySQLMigrations();
+            return;
+        } catch (mysqlErr) {
+            console.warn(`[HS Library DB] MySQL not reachable on ${DB_HOST}:${DB_PORT} (${mysqlErr.code || mysqlErr.message}).`);
+            console.log(`[HS Library DB] Activating persistent zero-config Relational SQLite engine for zero-downtime operation.`);
+        }
     }
 
     // 2. Fallback to Node.js built-in SQLite engine
@@ -134,12 +145,29 @@ async function runMySQLMigrations() {
         CREATE TABLE IF NOT EXISTS libraries (
             id INT AUTO_INCREMENT PRIMARY KEY,
             name VARCHAR(255) NOT NULL UNIQUE,
+            status VARCHAR(30) NOT NULL DEFAULT 'active',
+            address TEXT DEFAULT NULL,
+            contact_email VARCHAR(255) DEFAULT NULL,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             INDEX idx_libraries_name (name)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `);
+    const [libTableCols] = await mysqlPool.query(`
+        SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+        WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'libraries'
+    `, [DB_NAME]);
+    const libTableColNames = libTableCols.map(c => c.COLUMN_NAME);
+    if (!libTableColNames.includes('status')) {
+        await mysqlPool.query(`ALTER TABLE libraries ADD COLUMN status VARCHAR(30) NOT NULL DEFAULT 'active' AFTER name`);
+    }
+    if (!libTableColNames.includes('address')) {
+        await mysqlPool.query(`ALTER TABLE libraries ADD COLUMN address TEXT DEFAULT NULL AFTER status`);
+    }
+    if (!libTableColNames.includes('contact_email')) {
+        await mysqlPool.query(`ALTER TABLE libraries ADD COLUMN contact_email VARCHAR(255) DEFAULT NULL AFTER address`);
+    }
 
-    // 2. Librarians table
+    // 2. Librarians / Users table (multi-role: super_admin, library_owner, librarian, student)
     await mysqlPool.query(`
         CREATE TABLE IF NOT EXISTS librarians (
             id INT AUTO_INCREMENT PRIMARY KEY,
@@ -149,6 +177,9 @@ async function runMySQLMigrations() {
             password_hash VARCHAR(255) NOT NULL,
             phone VARCHAR(50) DEFAULT NULL,
             role VARCHAR(50) NOT NULL DEFAULT 'librarian',
+            student_ref_id INT DEFAULT NULL,
+            is_active TINYINT(1) NOT NULL DEFAULT 1,
+            last_login_at DATETIME DEFAULT NULL,
             reset_token_hash VARCHAR(255) DEFAULT NULL,
             reset_token_expires DATETIME DEFAULT NULL,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -159,12 +190,20 @@ async function runMySQLMigrations() {
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `);
 
-    // Check if librarians has reset_token columns
     const [libCols] = await mysqlPool.query(`
         SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS 
         WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'librarians'
     `, [DB_NAME]);
     const libColNames = libCols.map(c => c.COLUMN_NAME);
+    if (!libColNames.includes('student_ref_id')) {
+        await mysqlPool.query(`ALTER TABLE librarians ADD COLUMN student_ref_id INT DEFAULT NULL AFTER role`);
+    }
+    if (!libColNames.includes('is_active')) {
+        await mysqlPool.query(`ALTER TABLE librarians ADD COLUMN is_active TINYINT(1) NOT NULL DEFAULT 1 AFTER student_ref_id`);
+    }
+    if (!libColNames.includes('last_login_at')) {
+        await mysqlPool.query(`ALTER TABLE librarians ADD COLUMN last_login_at DATETIME DEFAULT NULL AFTER is_active`);
+    }
     if (!libColNames.includes('reset_token_hash')) {
         await mysqlPool.query(`ALTER TABLE librarians ADD COLUMN reset_token_hash VARCHAR(255) DEFAULT NULL AFTER role`);
     }
@@ -215,6 +254,23 @@ async function runMySQLMigrations() {
     if (!colNames.includes('description')) {
         await mysqlPool.query(`ALTER TABLE books ADD COLUMN description TEXT DEFAULT NULL AFTER cover_image`);
     }
+    if (!colNames.includes('publisher')) {
+        await mysqlPool.query(`ALTER TABLE books ADD COLUMN publisher VARCHAR(255) DEFAULT 'Academic Press' AFTER author`);
+    }
+    if (!colNames.includes('rack')) {
+        await mysqlPool.query(`ALTER TABLE books ADD COLUMN rack VARCHAR(100) DEFAULT 'Rack A1' AFTER shelf`);
+    }
+    if (!colNames.includes('total_copies')) {
+        await mysqlPool.query(`ALTER TABLE books ADD COLUMN total_copies INT NOT NULL DEFAULT 1 AFTER rack`);
+    }
+    if (!colNames.includes('available_copies')) {
+        await mysqlPool.query(`ALTER TABLE books ADD COLUMN available_copies INT NOT NULL DEFAULT 1 AFTER total_copies`);
+        await mysqlPool.query(`UPDATE books SET available_copies = CASE WHEN status = 'issued' THEN 0 ELSE 1 END`);
+    }
+    if (!colNames.includes('barcode_code')) {
+        await mysqlPool.query(`ALTER TABLE books ADD COLUMN barcode_code VARCHAR(100) DEFAULT NULL AFTER isbn`);
+        await mysqlPool.query(`UPDATE books SET barcode_code = CONCAT('HSL-', library_id, '-', id) WHERE barcode_code IS NULL`);
+    }
 
     // 4. Students table
     await mysqlPool.query(`
@@ -226,19 +282,27 @@ async function runMySQLMigrations() {
             email VARCHAR(255) DEFAULT NULL,
             department VARCHAR(100) DEFAULT 'Computer Science',
             phone VARCHAR(50) DEFAULT NULL,
+            membership_status VARCHAR(30) NOT NULL DEFAULT 'active',
+            reading_goal_books INT NOT NULL DEFAULT 5,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             INDEX idx_students_library (library_id)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `);
 
-    // Check if students has library_id column
     const [studentCols] = await mysqlPool.query(`
         SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS 
-        WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'students' AND COLUMN_NAME = 'library_id'
+        WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'students'
     `, [DB_NAME]);
-    if (studentCols.length === 0) {
+    const studentColNames = studentCols.map(c => c.COLUMN_NAME);
+    if (!studentColNames.includes('library_id')) {
         await mysqlPool.query(`ALTER TABLE students ADD COLUMN library_id INT NOT NULL DEFAULT 1 AFTER id`);
         await mysqlPool.query(`CREATE INDEX idx_students_library ON students(library_id)`);
+    }
+    if (!studentColNames.includes('membership_status')) {
+        await mysqlPool.query(`ALTER TABLE students ADD COLUMN membership_status VARCHAR(30) NOT NULL DEFAULT 'active' AFTER phone`);
+    }
+    if (!studentColNames.includes('reading_goal_books')) {
+        await mysqlPool.query(`ALTER TABLE students ADD COLUMN reading_goal_books INT NOT NULL DEFAULT 5 AFTER membership_status`);
     }
 
     // 5. Issues table
@@ -252,6 +316,10 @@ async function runMySQLMigrations() {
             due_date DATE NOT NULL,
             return_date DATE DEFAULT NULL,
             status ENUM('issued', 'returned', 'overdue') NOT NULL DEFAULT 'issued',
+            renew_count INT NOT NULL DEFAULT 0,
+            fine_amount DECIMAL(10,2) NOT NULL DEFAULT 0,
+            fine_paid TINYINT(1) NOT NULL DEFAULT 0,
+            fine_paid_at DATETIME DEFAULT NULL,
             remarks TEXT DEFAULT NULL,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             INDEX idx_issues_library (library_id),
@@ -259,14 +327,26 @@ async function runMySQLMigrations() {
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `);
 
-    // Check if issues has library_id column
     const [issueCols] = await mysqlPool.query(`
         SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS 
-        WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'issues' AND COLUMN_NAME = 'library_id'
+        WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'issues'
     `, [DB_NAME]);
-    if (issueCols.length === 0) {
+    const issueColNames = issueCols.map(c => c.COLUMN_NAME);
+    if (!issueColNames.includes('library_id')) {
         await mysqlPool.query(`ALTER TABLE issues ADD COLUMN library_id INT NOT NULL DEFAULT 1 AFTER id`);
         await mysqlPool.query(`CREATE INDEX idx_issues_library ON issues(library_id)`);
+    }
+    if (!issueColNames.includes('renew_count')) {
+        await mysqlPool.query(`ALTER TABLE issues ADD COLUMN renew_count INT NOT NULL DEFAULT 0 AFTER status`);
+    }
+    if (!issueColNames.includes('fine_amount')) {
+        await mysqlPool.query(`ALTER TABLE issues ADD COLUMN fine_amount DECIMAL(10,2) NOT NULL DEFAULT 0 AFTER renew_count`);
+    }
+    if (!issueColNames.includes('fine_paid')) {
+        await mysqlPool.query(`ALTER TABLE issues ADD COLUMN fine_paid TINYINT(1) NOT NULL DEFAULT 0 AFTER fine_amount`);
+    }
+    if (!issueColNames.includes('fine_paid_at')) {
+        await mysqlPool.query(`ALTER TABLE issues ADD COLUMN fine_paid_at DATETIME DEFAULT NULL AFTER fine_paid`);
     }
 
     // 6. Bug Tracker Table (TQM Q09)
@@ -332,15 +412,130 @@ async function runMySQLMigrations() {
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `);
 
+    // 9. Reservations Table
+    await mysqlPool.query(`
+        CREATE TABLE IF NOT EXISTS reservations (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            library_id INT NOT NULL,
+            book_id INT NOT NULL,
+            student_id INT NOT NULL,
+            status ENUM('pending', 'notified', 'fulfilled', 'cancelled') NOT NULL DEFAULT 'pending',
+            notes VARCHAR(255) DEFAULT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            fulfilled_at DATETIME DEFAULT NULL,
+            INDEX idx_res_library (library_id),
+            INDEX idx_res_book (library_id, book_id, status),
+            INDEX idx_res_student (library_id, student_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `);
+
+    // 10. Fines Table
+    await mysqlPool.query(`
+        CREATE TABLE IF NOT EXISTS fines (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            library_id INT NOT NULL,
+            issue_id INT NOT NULL,
+            student_id INT NOT NULL,
+            amount DECIMAL(10,2) NOT NULL DEFAULT 0,
+            reason VARCHAR(255) DEFAULT 'Overdue Return Fine',
+            status ENUM('pending', 'paid', 'waived') NOT NULL DEFAULT 'pending',
+            paid_at DATETIME DEFAULT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX idx_fines_library (library_id),
+            INDEX idx_fines_status (library_id, status)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `);
+
+    // 11. FMEA (Failure Mode & Effects Analysis) Table (TQM Q09)
+    await mysqlPool.query(`
+        CREATE TABLE IF NOT EXISTS fmea_items (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            library_id INT NOT NULL,
+            failure_mode VARCHAR(255) NOT NULL,
+            effect VARCHAR(255) NOT NULL,
+            cause VARCHAR(255) NOT NULL,
+            affected_module VARCHAR(100) NOT NULL,
+            process_name VARCHAR(150) DEFAULT 'Core Operation',
+            severity INT NOT NULL DEFAULT 5,
+            occurrence INT NOT NULL DEFAULT 5,
+            detection INT NOT NULL DEFAULT 5,
+            rpn INT NOT NULL DEFAULT 125,
+            mitigation TEXT DEFAULT NULL,
+            new_severity INT DEFAULT NULL,
+            new_occurrence INT DEFAULT NULL,
+            new_detection INT DEFAULT NULL,
+            revised_rpn INT DEFAULT NULL,
+            status VARCHAR(40) NOT NULL DEFAULT 'Mitigated',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX idx_fmea_library (library_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `);
+
+    // 12. Book Reviews Table
+    await mysqlPool.query(`
+        CREATE TABLE IF NOT EXISTS book_reviews (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            library_id INT NOT NULL,
+            book_id INT NOT NULL,
+            reviewer_name VARCHAR(255) NOT NULL,
+            reviewer_role VARCHAR(50) DEFAULT 'student',
+            rating INT NOT NULL,
+            review_text TEXT DEFAULT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX idx_reviews_book (library_id, book_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `);
+
+    // 13. Notifications Table
+    await mysqlPool.query(`
+        CREATE TABLE IF NOT EXISTS notifications (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            library_id INT NOT NULL,
+            student_id INT DEFAULT NULL,
+            title VARCHAR(255) NOT NULL,
+            message TEXT NOT NULL,
+            type VARCHAR(40) DEFAULT 'info',
+            is_read TINYINT(1) NOT NULL DEFAULT 0,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX idx_notif_library (library_id, is_read)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `);
+
+    // 14. Library Settings Table
+    await mysqlPool.query(`
+        CREATE TABLE IF NOT EXISTS library_settings (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            library_id INT NOT NULL UNIQUE,
+            default_loan_days INT NOT NULL DEFAULT 14,
+            daily_fine_rate DECIMAL(10,2) NOT NULL DEFAULT 5.00,
+            grace_period_days INT NOT NULL DEFAULT 0,
+            max_books_per_student INT NOT NULL DEFAULT 3,
+            max_renewals INT NOT NULL DEFAULT 2,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `);
+
     // Seed default library 1 and librarian if empty
     const [libCount] = await mysqlPool.query('SELECT COUNT(*) as count FROM libraries');
     if (libCount[0].count === 0) {
-        await mysqlPool.query("INSERT INTO libraries (id, name) VALUES (1, 'HS Central Library')");
-        const defaultHash = bcrypt.hashSync('Admin@123', 10);
+        await mysqlPool.query("INSERT INTO libraries (id, name, status) VALUES (1, 'HS Central Library', 'active')");
+        const defaultHash = bcrypt.hashSync(process.env.DEFAULT_ADMIN_PASSWORD || 'Admin@123', 10);
         await mysqlPool.query(`
             INSERT INTO librarians (id, library_id, name, email, password_hash, phone, role)
-            VALUES (1, 1, 'Head Librarian', 'librarian@hslibrary.edu', ?, '+91 98765 00000', 'admin')
+            VALUES (1, 1, 'Head Librarian', 'librarian@hslibrary.edu', ?, '+91 98765 00000', 'library_owner')
         `, [defaultHash]);
+    }
+
+    // Seed baseline FMEA items for Library 1 if empty
+    const [fmeaCount] = await mysqlPool.query('SELECT COUNT(*) as count FROM fmea_items');
+    if (fmeaCount[0].count === 0) {
+        for (const item of BASELINE_FMEA_SEED) {
+            await mysqlPool.query(`
+                INSERT INTO fmea_items (library_id, failure_mode, effect, cause, affected_module, process_name, severity, occurrence, detection, rpn, mitigation, new_severity, new_occurrence, new_detection, revised_rpn, status)
+                VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            `, item);
+        }
     }
 
     // Check if initial books exist; seed only if completely empty
@@ -362,6 +557,9 @@ function runSQLiteMigrations() {
         CREATE TABLE IF NOT EXISTS libraries (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT NOT NULL UNIQUE,
+            status TEXT NOT NULL DEFAULT 'active',
+            address TEXT DEFAULT NULL,
+            contact_email TEXT DEFAULT NULL,
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP
         );
         CREATE INDEX IF NOT EXISTS idx_libraries_name ON libraries(name);
@@ -374,6 +572,9 @@ function runSQLiteMigrations() {
             password_hash TEXT NOT NULL,
             phone TEXT DEFAULT NULL,
             role TEXT DEFAULT 'librarian',
+            student_ref_id INTEGER DEFAULT NULL,
+            is_active INTEGER NOT NULL DEFAULT 1,
+            last_login_at DATETIME DEFAULT NULL,
             reset_token_hash TEXT DEFAULT NULL,
             reset_token_expires DATETIME DEFAULT NULL,
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -383,9 +584,29 @@ function runSQLiteMigrations() {
         CREATE INDEX IF NOT EXISTS idx_librarians_library ON librarians(library_id);
     `);
 
-    // Check if librarians table in SQLite has reset_token columns
+    const libTableCols = sqliteDb.prepare("PRAGMA table_info(libraries)").all().map(c => c.name);
+    if (!libTableCols.includes('status')) {
+        sqliteDb.exec("ALTER TABLE libraries ADD COLUMN status TEXT NOT NULL DEFAULT 'active';");
+    }
+    if (!libTableCols.includes('address')) {
+        sqliteDb.exec("ALTER TABLE libraries ADD COLUMN address TEXT DEFAULT NULL;");
+    }
+    if (!libTableCols.includes('contact_email')) {
+        sqliteDb.exec("ALTER TABLE libraries ADD COLUMN contact_email TEXT DEFAULT NULL;");
+    }
+
+    // Check if librarians table in SQLite has new columns
     const librarianInfo = sqliteDb.prepare("PRAGMA table_info(librarians)").all();
     const libCols = librarianInfo.map(c => c.name);
+    if (!libCols.includes('student_ref_id')) {
+        sqliteDb.exec("ALTER TABLE librarians ADD COLUMN student_ref_id INTEGER DEFAULT NULL;");
+    }
+    if (!libCols.includes('is_active')) {
+        sqliteDb.exec("ALTER TABLE librarians ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1;");
+    }
+    if (!libCols.includes('last_login_at')) {
+        sqliteDb.exec("ALTER TABLE librarians ADD COLUMN last_login_at DATETIME DEFAULT NULL;");
+    }
     if (!libCols.includes('reset_token_hash')) {
         sqliteDb.exec("ALTER TABLE librarians ADD COLUMN reset_token_hash TEXT DEFAULT NULL;");
     }
@@ -404,10 +625,15 @@ function runSQLiteMigrations() {
             library_id INTEGER NOT NULL DEFAULT 1,
             title TEXT NOT NULL,
             author TEXT NOT NULL,
+            publisher TEXT DEFAULT 'Academic Press',
             category TEXT NOT NULL,
             language TEXT NOT NULL DEFAULT 'English',
             isbn TEXT DEFAULT NULL,
+            barcode_code TEXT DEFAULT NULL,
             shelf TEXT DEFAULT 'Main Stack A-1',
+            rack TEXT DEFAULT 'Rack A1',
+            total_copies INTEGER NOT NULL DEFAULT 1,
+            available_copies INTEGER NOT NULL DEFAULT 1,
             publication_year INTEGER DEFAULT 2023,
             cover_image TEXT DEFAULT NULL,
             description TEXT DEFAULT NULL,
@@ -417,7 +643,7 @@ function runSQLiteMigrations() {
         );
     `);
 
-    // Check if books table has library_id, language, cover_image, description columns
+    // Check if books table has all columns
     const bookInfo = sqliteDb.prepare("PRAGMA table_info(books)").all();
     const bookColNames = bookInfo.map(col => col.name);
     if (!bookColNames.includes('library_id')) {
@@ -432,6 +658,23 @@ function runSQLiteMigrations() {
     if (!bookColNames.includes('description')) {
         sqliteDb.exec("ALTER TABLE books ADD COLUMN description TEXT DEFAULT NULL;");
     }
+    if (!bookColNames.includes('publisher')) {
+        sqliteDb.exec("ALTER TABLE books ADD COLUMN publisher TEXT DEFAULT 'Academic Press';");
+    }
+    if (!bookColNames.includes('rack')) {
+        sqliteDb.exec("ALTER TABLE books ADD COLUMN rack TEXT DEFAULT 'Rack A1';");
+    }
+    if (!bookColNames.includes('total_copies')) {
+        sqliteDb.exec("ALTER TABLE books ADD COLUMN total_copies INTEGER NOT NULL DEFAULT 1;");
+    }
+    if (!bookColNames.includes('available_copies')) {
+        sqliteDb.exec("ALTER TABLE books ADD COLUMN available_copies INTEGER NOT NULL DEFAULT 1;");
+        sqliteDb.exec("UPDATE books SET available_copies = CASE WHEN status = 'issued' THEN 0 ELSE 1 END;");
+    }
+    if (!bookColNames.includes('barcode_code')) {
+        sqliteDb.exec("ALTER TABLE books ADD COLUMN barcode_code TEXT DEFAULT NULL;");
+        sqliteDb.exec("UPDATE books SET barcode_code = 'HSL-' || library_id || '-' || id WHERE barcode_code IS NULL;");
+    }
 
     // 3. Students table
     sqliteDb.exec(`
@@ -443,15 +686,23 @@ function runSQLiteMigrations() {
             email TEXT DEFAULT NULL,
             department TEXT DEFAULT 'Computer Science',
             phone TEXT DEFAULT NULL,
+            membership_status TEXT NOT NULL DEFAULT 'active',
+            reading_goal_books INTEGER NOT NULL DEFAULT 5,
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY (library_id) REFERENCES libraries(id) ON DELETE CASCADE
         );
     `);
 
     const studentInfo = sqliteDb.prepare("PRAGMA table_info(students)").all();
-    const hasStudentLib = studentInfo.some(col => col.name === 'library_id');
-    if (!hasStudentLib) {
+    const studentColNames = studentInfo.map(col => col.name);
+    if (!studentColNames.includes('library_id')) {
         sqliteDb.exec("ALTER TABLE students ADD COLUMN library_id INTEGER NOT NULL DEFAULT 1;");
+    }
+    if (!studentColNames.includes('membership_status')) {
+        sqliteDb.exec("ALTER TABLE students ADD COLUMN membership_status TEXT NOT NULL DEFAULT 'active';");
+    }
+    if (!studentColNames.includes('reading_goal_books')) {
+        sqliteDb.exec("ALTER TABLE students ADD COLUMN reading_goal_books INTEGER NOT NULL DEFAULT 5;");
     }
 
     // 4. Issues table
@@ -465,6 +716,10 @@ function runSQLiteMigrations() {
             due_date TEXT NOT NULL,
             return_date TEXT DEFAULT NULL,
             status TEXT CHECK(status IN ('issued', 'returned', 'overdue')) NOT NULL DEFAULT 'issued',
+            renew_count INTEGER NOT NULL DEFAULT 0,
+            fine_amount REAL NOT NULL DEFAULT 0,
+            fine_paid INTEGER NOT NULL DEFAULT 0,
+            fine_paid_at DATETIME DEFAULT NULL,
             remarks TEXT DEFAULT NULL,
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY (library_id) REFERENCES libraries(id) ON DELETE CASCADE,
@@ -474,9 +729,21 @@ function runSQLiteMigrations() {
     `);
 
     const issueInfo = sqliteDb.prepare("PRAGMA table_info(issues)").all();
-    const hasIssueLib = issueInfo.some(col => col.name === 'library_id');
-    if (!hasIssueLib) {
+    const issueColNames = issueInfo.map(col => col.name);
+    if (!issueColNames.includes('library_id')) {
         sqliteDb.exec("ALTER TABLE issues ADD COLUMN library_id INTEGER NOT NULL DEFAULT 1;");
+    }
+    if (!issueColNames.includes('renew_count')) {
+        sqliteDb.exec("ALTER TABLE issues ADD COLUMN renew_count INTEGER NOT NULL DEFAULT 0;");
+    }
+    if (!issueColNames.includes('fine_amount')) {
+        sqliteDb.exec("ALTER TABLE issues ADD COLUMN fine_amount REAL NOT NULL DEFAULT 0;");
+    }
+    if (!issueColNames.includes('fine_paid')) {
+        sqliteDb.exec("ALTER TABLE issues ADD COLUMN fine_paid INTEGER NOT NULL DEFAULT 0;");
+    }
+    if (!issueColNames.includes('fine_paid_at')) {
+        sqliteDb.exec("ALTER TABLE issues ADD COLUMN fine_paid_at DATETIME DEFAULT NULL;");
     }
 
     // 5. Bug Tracker Table (TQM Q09)
@@ -540,17 +807,146 @@ function runSQLiteMigrations() {
         CREATE INDEX IF NOT EXISTS idx_audit_action ON audit_logs(library_id, action);
         CREATE INDEX IF NOT EXISTS idx_audit_entity ON audit_logs(library_id, entity_type);
         CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(library_id, created_at);
+
+        -- 8. Reservations Table
+        CREATE TABLE IF NOT EXISTS reservations (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            library_id INTEGER NOT NULL,
+            book_id INTEGER NOT NULL,
+            student_id INTEGER NOT NULL,
+            status TEXT CHECK(status IN ('pending', 'notified', 'fulfilled', 'cancelled')) NOT NULL DEFAULT 'pending',
+            notes TEXT DEFAULT NULL,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            fulfilled_at DATETIME DEFAULT NULL,
+            FOREIGN KEY (library_id) REFERENCES libraries(id) ON DELETE CASCADE,
+            FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE,
+            FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_res_library ON reservations(library_id);
+        CREATE INDEX IF NOT EXISTS idx_res_book ON reservations(library_id, book_id, status);
+        CREATE INDEX IF NOT EXISTS idx_res_student ON reservations(library_id, student_id);
+
+        -- 9. Fines Table
+        CREATE TABLE IF NOT EXISTS fines (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            library_id INTEGER NOT NULL,
+            issue_id INTEGER NOT NULL,
+            student_id INTEGER NOT NULL,
+            amount REAL NOT NULL DEFAULT 0,
+            reason TEXT DEFAULT 'Overdue Return Fine',
+            status TEXT CHECK(status IN ('pending', 'paid', 'waived')) NOT NULL DEFAULT 'pending',
+            paid_at DATETIME DEFAULT NULL,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (library_id) REFERENCES libraries(id) ON DELETE CASCADE,
+            FOREIGN KEY (issue_id) REFERENCES issues(id) ON DELETE CASCADE,
+            FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_fines_library ON fines(library_id);
+        CREATE INDEX IF NOT EXISTS idx_fines_status ON fines(library_id, status);
+
+        -- 10. FMEA Items Table (TQM Q09)
+        CREATE TABLE IF NOT EXISTS fmea_items (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            library_id INTEGER NOT NULL,
+            failure_mode TEXT NOT NULL,
+            effect TEXT NOT NULL,
+            cause TEXT NOT NULL,
+            affected_module TEXT NOT NULL,
+            process_name TEXT DEFAULT 'Core Operation',
+            severity INTEGER NOT NULL DEFAULT 5,
+            occurrence INTEGER NOT NULL DEFAULT 5,
+            detection INTEGER NOT NULL DEFAULT 5,
+            rpn INTEGER NOT NULL DEFAULT 125,
+            mitigation TEXT DEFAULT NULL,
+            new_severity INTEGER DEFAULT NULL,
+            new_occurrence INTEGER DEFAULT NULL,
+            new_detection INTEGER DEFAULT NULL,
+            revised_rpn INTEGER DEFAULT NULL,
+            status TEXT NOT NULL DEFAULT 'Mitigated',
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (library_id) REFERENCES libraries(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_fmea_library ON fmea_items(library_id);
+
+        -- 11. Book Reviews Table
+        CREATE TABLE IF NOT EXISTS book_reviews (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            library_id INTEGER NOT NULL,
+            book_id INTEGER NOT NULL,
+            reviewer_name TEXT NOT NULL,
+            reviewer_role TEXT DEFAULT 'student',
+            rating INTEGER NOT NULL,
+            review_text TEXT DEFAULT NULL,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (library_id) REFERENCES libraries(id) ON DELETE CASCADE,
+            FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_reviews_book ON book_reviews(library_id, book_id);
+
+        -- 12. Notifications Table
+        CREATE TABLE IF NOT EXISTS notifications (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            library_id INTEGER NOT NULL,
+            student_id INTEGER DEFAULT NULL,
+            title TEXT NOT NULL,
+            message TEXT NOT NULL,
+            type TEXT DEFAULT 'info',
+            is_read INTEGER NOT NULL DEFAULT 0,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (library_id) REFERENCES libraries(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_notif_library ON notifications(library_id, is_read);
+
+        -- 13. Library Settings Table
+        CREATE TABLE IF NOT EXISTS library_settings (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            library_id INTEGER NOT NULL UNIQUE,
+            default_loan_days INTEGER NOT NULL DEFAULT 14,
+            daily_fine_rate REAL NOT NULL DEFAULT 5.0,
+            grace_period_days INTEGER NOT NULL DEFAULT 0,
+            max_books_per_student INTEGER NOT NULL DEFAULT 3,
+            max_renewals INTEGER NOT NULL DEFAULT 2,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (library_id) REFERENCES libraries(id) ON DELETE CASCADE
+        );
     `);
 
     // Seed default library and librarian if not present FIRST (to satisfy foreign keys)
     const libCheck = sqliteDb.prepare('SELECT COUNT(*) as count FROM libraries').get();
     if (libCheck.count === 0) {
-        sqliteDb.prepare("INSERT INTO libraries (id, name) VALUES (1, 'HS Central Library')").run();
-        const defaultHash = bcrypt.hashSync('Admin@123', 10);
+        sqliteDb.prepare("INSERT INTO libraries (id, name, status) VALUES (1, 'HS Central Library', 'active')").run();
+        const defaultHash = bcrypt.hashSync(process.env.DEFAULT_ADMIN_PASSWORD || 'Admin@123', 10);
         sqliteDb.prepare(`
             INSERT INTO librarians (id, library_id, name, email, password_hash, phone, role)
             VALUES (1, 1, 'Head Librarian', 'librarian@hslibrary.edu', ?, '+91 98765 00000', 'admin')
         `).run(defaultHash);
+    }
+
+    // Seed Super Admin if env configured or no super_admin exists (non-destructive)
+    const superCheck = sqliteDb.prepare("SELECT id FROM librarians WHERE role = 'super_admin'").get();
+    if (!superCheck) {
+        const saEmail = (process.env.SUPER_ADMIN_EMAIL || 'superadmin@hslibrary.edu').trim().toLowerCase();
+        const existingEmail = sqliteDb.prepare("SELECT id FROM librarians WHERE LOWER(email) = ?").get(saEmail);
+        if (!existingEmail) {
+            const saHash = bcrypt.hashSync(process.env.SUPER_ADMIN_PASSWORD || 'SuperAdmin@123', 10);
+            sqliteDb.prepare(`
+                INSERT INTO librarians (library_id, name, email, password_hash, phone, role)
+                VALUES (1, 'Platform Super Admin', ?, ?, '+91 98765 00001', 'super_admin')
+            `).run(saEmail, saHash);
+        }
+    }
+
+    // Seed baseline FMEA items for Library 1 if empty (AFTER Library 1 exists)
+    const fmeaCheck = sqliteDb.prepare('SELECT COUNT(*) as count FROM fmea_items').get();
+    if (fmeaCheck.count === 0) {
+        const insertFmea = sqliteDb.prepare(`
+            INSERT INTO fmea_items (library_id, failure_mode, effect, cause, affected_module, process_name, severity, occurrence, detection, rpn, mitigation, new_severity, new_occurrence, new_detection, revised_rpn, status)
+            VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `);
+        for (const item of BASELINE_FMEA_SEED) {
+            insertFmea.run(...item);
+        }
     }
 
     // Seed initial sample bugs for Library 1 if empty (AFTER Library 1 exists)
@@ -857,9 +1253,10 @@ async function transaction(workCallback) {
         await connection.beginTransaction();
         try {
             const txQuery = async (sql, params = []) => {
-                const [rows] = await connection.query(sql, params);
+                const safeParams = params.map(p => (p === undefined ? null : p));
+                const [rows] = await connection.query(sql, safeParams);
                 if (rows && typeof rows.insertId !== 'undefined') {
-                    return { insertId: rows.insertId, affectedRows: rows.affectedRows };
+                    return { insertId: rows.insertId, affectedRows: rows.affectedRows, changedRows: rows.changedRows };
                 }
                 return rows;
             };
@@ -948,8 +1345,21 @@ function checkTableIndexes(tableName) {
     return [];
 }
 
+async function closeDatabase() {
+    if (mysqlPool) {
+        try { await mysqlPool.end(); } catch (_) {}
+        mysqlPool = null;
+    }
+    if (sqliteDb) {
+        try { sqliteDb.close(); } catch (_) {}
+        sqliteDb = null;
+    }
+    activeDbType = null;
+}
+
 module.exports = {
     initDatabase,
+    closeDatabase,
     query,
     transaction,
     getDbInfo,

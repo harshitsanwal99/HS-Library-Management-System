@@ -11,6 +11,9 @@ USE hs_library;
 CREATE TABLE IF NOT EXISTS libraries (
     id INT AUTO_INCREMENT PRIMARY KEY,
     name VARCHAR(255) NOT NULL UNIQUE,
+    status VARCHAR(30) NOT NULL DEFAULT 'active',
+    address VARCHAR(255) DEFAULT NULL,
+    contact_email VARCHAR(255) DEFAULT NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     INDEX idx_libraries_name (name)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -24,6 +27,9 @@ CREATE TABLE IF NOT EXISTS librarians (
     password_hash VARCHAR(255) NOT NULL,
     phone VARCHAR(50) DEFAULT NULL,
     role VARCHAR(50) NOT NULL DEFAULT 'librarian',
+    student_ref_id INT DEFAULT NULL,
+    is_active TINYINT(1) NOT NULL DEFAULT 1,
+    last_login_at DATETIME DEFAULT NULL,
     reset_token_hash VARCHAR(255) DEFAULT NULL,
     reset_token_expires DATETIME DEFAULT NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -39,11 +45,16 @@ CREATE TABLE IF NOT EXISTS books (
     library_id INT NOT NULL,
     title VARCHAR(255) NOT NULL,
     author VARCHAR(255) NOT NULL,
+    publisher VARCHAR(255) DEFAULT NULL,
     category VARCHAR(100) NOT NULL,
     language VARCHAR(50) NOT NULL DEFAULT 'English',
     isbn VARCHAR(50) DEFAULT NULL,
+    barcode_code VARCHAR(100) DEFAULT NULL,
     shelf VARCHAR(50) DEFAULT 'Main Stack A-1',
+    rack VARCHAR(50) DEFAULT 'Rack-01',
     publication_year INT DEFAULT 2023,
+    total_copies INT NOT NULL DEFAULT 1,
+    available_copies INT NOT NULL DEFAULT 1,
     cover_image TEXT DEFAULT NULL,
     description TEXT DEFAULT NULL,
     status ENUM('available', 'issued') NOT NULL DEFAULT 'available',
@@ -65,6 +76,8 @@ CREATE TABLE IF NOT EXISTS students (
     email VARCHAR(255) DEFAULT NULL,
     department VARCHAR(100) DEFAULT 'Computer Science',
     phone VARCHAR(50) DEFAULT NULL,
+    membership_status VARCHAR(30) NOT NULL DEFAULT 'active',
+    reading_goal_books INT NOT NULL DEFAULT 12,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT fk_students_library FOREIGN KEY (library_id) REFERENCES libraries(id) ON DELETE CASCADE,
     CONSTRAINT uq_student_per_library UNIQUE (library_id, student_id),
@@ -81,6 +94,10 @@ CREATE TABLE IF NOT EXISTS issues (
     issue_date DATE NOT NULL,
     due_date DATE NOT NULL,
     return_date DATE DEFAULT NULL,
+    renew_count INT NOT NULL DEFAULT 0,
+    fine_amount DECIMAL(10, 2) NOT NULL DEFAULT 0.00,
+    fine_paid TINYINT(1) NOT NULL DEFAULT 0,
+    fine_paid_at DATETIME DEFAULT NULL,
     status ENUM('issued', 'returned', 'overdue') NOT NULL DEFAULT 'issued',
     remarks TEXT DEFAULT NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -129,6 +146,120 @@ CREATE TABLE IF NOT EXISTS test_runs (
     summary_json TEXT DEFAULT NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     INDEX idx_test_runs_date (run_date)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 8. Audit Logs Table
+CREATE TABLE IF NOT EXISTS audit_logs (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    library_id INT NOT NULL,
+    user_id INT DEFAULT NULL,
+    user_name VARCHAR(255) DEFAULT 'System',
+    user_role VARCHAR(50) DEFAULT 'librarian',
+    action VARCHAR(100) NOT NULL,
+    entity_type VARCHAR(50) DEFAULT NULL,
+    entity_id VARCHAR(100) DEFAULT NULL,
+    details TEXT DEFAULT NULL,
+    ip_address VARCHAR(100) DEFAULT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_audit_library FOREIGN KEY (library_id) REFERENCES libraries(id) ON DELETE CASCADE,
+    INDEX idx_audit_library (library_id),
+    INDEX idx_audit_action (library_id, action)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 9. Book Reservations Table
+CREATE TABLE IF NOT EXISTS reservations (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    library_id INT NOT NULL,
+    book_id INT NOT NULL,
+    student_id INT NOT NULL,
+    status VARCHAR(30) NOT NULL DEFAULT 'active',
+    notes TEXT DEFAULT NULL,
+    reserved_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    fulfilled_at DATETIME DEFAULT NULL,
+    CONSTRAINT fk_res_library FOREIGN KEY (library_id) REFERENCES libraries(id) ON DELETE CASCADE,
+    CONSTRAINT fk_res_book FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE,
+    CONSTRAINT fk_res_student FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 10. Fines Ledger Table
+CREATE TABLE IF NOT EXISTS fines (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    library_id INT NOT NULL,
+    issue_id INT NOT NULL,
+    student_id INT NOT NULL,
+    amount DECIMAL(10, 2) NOT NULL DEFAULT 0.00,
+    status VARCHAR(30) NOT NULL DEFAULT 'pending',
+    reason VARCHAR(255) DEFAULT 'Overdue Return Fine',
+    paid_at DATETIME DEFAULT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_fines_library FOREIGN KEY (library_id) REFERENCES libraries(id) ON DELETE CASCADE,
+    CONSTRAINT fk_fines_issue FOREIGN KEY (issue_id) REFERENCES issues(id) ON DELETE CASCADE,
+    CONSTRAINT fk_fines_student FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 11. FMEA & RPN Analysis Table
+CREATE TABLE IF NOT EXISTS fmea_items (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    library_id INT NOT NULL,
+    affected_module VARCHAR(100) NOT NULL,
+    process_name VARCHAR(150) DEFAULT NULL,
+    failure_mode VARCHAR(255) NOT NULL,
+    effect TEXT DEFAULT NULL,
+    cause TEXT DEFAULT NULL,
+    severity INT NOT NULL DEFAULT 5,
+    occurrence INT NOT NULL DEFAULT 4,
+    detection INT NOT NULL DEFAULT 4,
+    rpn INT NOT NULL DEFAULT 80,
+    mitigation TEXT DEFAULT NULL,
+    new_severity INT DEFAULT NULL,
+    new_occurrence INT DEFAULT NULL,
+    new_detection INT DEFAULT NULL,
+    revised_rpn INT DEFAULT NULL,
+    status VARCHAR(30) NOT NULL DEFAULT 'active',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    CONSTRAINT fk_fmea_library FOREIGN KEY (library_id) REFERENCES libraries(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 12. Book Ratings & Reviews Table
+CREATE TABLE IF NOT EXISTS book_reviews (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    library_id INT NOT NULL,
+    book_id INT NOT NULL,
+    student_id INT DEFAULT NULL,
+    reviewer_name VARCHAR(255) NOT NULL,
+    rating INT NOT NULL,
+    comment TEXT DEFAULT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_rev_library FOREIGN KEY (library_id) REFERENCES libraries(id) ON DELETE CASCADE,
+    CONSTRAINT fk_rev_book FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 13. Notifications Table
+CREATE TABLE IF NOT EXISTS notifications (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    library_id INT NOT NULL,
+    user_id INT DEFAULT NULL,
+    student_id INT DEFAULT NULL,
+    title VARCHAR(255) NOT NULL,
+    message TEXT NOT NULL,
+    type VARCHAR(30) NOT NULL DEFAULT 'info',
+    is_read TINYINT(1) NOT NULL DEFAULT 0,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_notif_library FOREIGN KEY (library_id) REFERENCES libraries(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 14. Library Policies & Settings Table
+CREATE TABLE IF NOT EXISTS library_settings (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    library_id INT NOT NULL UNIQUE,
+    default_loan_days INT NOT NULL DEFAULT 14,
+    daily_fine_rate DECIMAL(10, 2) NOT NULL DEFAULT 5.00,
+    grace_period_days INT NOT NULL DEFAULT 0,
+    max_books_per_student INT NOT NULL DEFAULT 5,
+    max_renewals INT NOT NULL DEFAULT 2,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    CONSTRAINT fk_settings_library FOREIGN KEY (library_id) REFERENCES libraries(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ===================================================

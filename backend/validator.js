@@ -169,10 +169,15 @@ function validateBookInput(data, isUpdate = false) {
     const {
         title,
         author,
+        publisher,
         category,
         language,
         isbn,
+        barcode_code,
         shelf,
+        rack,
+        total_copies,
+        available_copies,
         publication_year,
         cover_image,
         description
@@ -253,6 +258,27 @@ function validateBookInput(data, isUpdate = false) {
         }
     }
 
+    // Copies validation
+    let cleanTotalCopies = 1;
+    if (total_copies !== undefined && total_copies !== null && total_copies !== '') {
+        const num = Number(total_copies);
+        if (!Number.isInteger(num) || num < 1 || num > 10000) {
+            errors.push({ field: 'total_copies', message: 'Total copies must be a whole number between 1 and 10,000.' });
+        } else {
+            cleanTotalCopies = num;
+        }
+    }
+
+    let cleanAvailCopies = cleanTotalCopies;
+    if (available_copies !== undefined && available_copies !== null && available_copies !== '') {
+        const numA = Number(available_copies);
+        if (!Number.isInteger(numA) || numA < 0 || numA > cleanTotalCopies) {
+            errors.push({ field: 'available_copies', message: 'Available copies must be between 0 and total copies.' });
+        } else {
+            cleanAvailCopies = numA;
+        }
+    }
+
     if (errors.length > 0) {
         throw new ValidationError('Book input validation failed.', errors);
     }
@@ -260,10 +286,15 @@ function validateBookInput(data, isUpdate = false) {
     return {
         title: title ? title.trim() : undefined,
         author: author ? author.trim() : undefined,
+        publisher: publisher && typeof publisher === 'string' && publisher.trim() ? publisher.trim().substring(0, 255) : 'Academic Press',
         category: category ? category.trim() : undefined,
         language: cleanLang,
         isbn: cleanIsbn,
+        barcode_code: barcode_code && typeof barcode_code === 'string' && barcode_code.trim() ? barcode_code.trim().substring(0, 100) : null,
         shelf: shelf && typeof shelf === 'string' && shelf.trim() ? shelf.trim() : 'Main Stack A-1',
+        rack: rack && typeof rack === 'string' && rack.trim() ? rack.trim().substring(0, 100) : 'Rack A1',
+        total_copies: cleanTotalCopies,
+        available_copies: cleanAvailCopies,
         publication_year: cleanYear,
         cover_image: cover_image && typeof cover_image === 'string' && cover_image.trim() ? cover_image.trim() : null,
         description: description && typeof description === 'string' && description.trim() ? description.trim() : null
@@ -344,12 +375,26 @@ function validateStudentInput(data, isUpdate = false) {
         throw new ValidationError('Student input validation failed.', errors);
     }
 
+    const cleanMembership = (data.membership_status && typeof data.membership_status === 'string' && ['active', 'inactive'].includes(data.membership_status.trim().toLowerCase()))
+        ? data.membership_status.trim().toLowerCase()
+        : 'active';
+
+    let cleanGoal = 5;
+    if (data.reading_goal_books !== undefined && data.reading_goal_books !== null && data.reading_goal_books !== '') {
+        const g = Number(data.reading_goal_books);
+        if (Number.isInteger(g) && g >= 1 && g <= 500) {
+            cleanGoal = g;
+        }
+    }
+
     return {
         student_id: student_id ? student_id.trim().toUpperCase() : undefined,
         name: name ? name.trim() : undefined,
         email: cleanEmail,
         department: department && typeof department === 'string' && department.trim() ? department.trim() : 'General Studies',
-        phone: cleanPhone
+        phone: cleanPhone,
+        membership_status: cleanMembership,
+        reading_goal_books: cleanGoal
     };
 }
 
@@ -462,8 +507,8 @@ function validateBugInput(data, isUpdate = false) {
         }
     }
 
-    // Module (case-insensitive normalization)
-    let cleanModule = 'General';
+    // Module (case-insensitive normalization; preserve undefined on partial update)
+    let cleanModule = isUpdate ? undefined : 'General';
     if (!isUpdate || module !== undefined) {
         if (!module || typeof module !== 'string' || !module.trim()) {
             errors.push({ field: 'module', message: 'Affected module is required.' });
@@ -482,7 +527,7 @@ function validateBugInput(data, isUpdate = false) {
     }
 
     // Severity (case-insensitive normalization)
-    let cleanSeverity = 'Medium';
+    let cleanSeverity = isUpdate ? undefined : 'Medium';
     if (severity !== undefined && severity !== null) {
         const rawSev = typeof severity === 'string' ? severity.trim() : '';
         const matchedSev = VALID_BUG_SEVERITIES.find(s => s.toLowerCase() === rawSev.toLowerCase());
@@ -497,7 +542,7 @@ function validateBugInput(data, isUpdate = false) {
     }
 
     // Status (case-insensitive normalization)
-    let cleanStatus = 'Open';
+    let cleanStatus = isUpdate ? undefined : 'Open';
     if (status !== undefined && status !== null) {
         const rawStat = typeof status === 'string' ? status.trim().replace(/_/g, ' ') : '';
         const matchedStat = VALID_BUG_STATUSES.find(s => s.toLowerCase() === rawStat.toLowerCase());
@@ -515,20 +560,30 @@ function validateBugInput(data, isUpdate = false) {
         throw new ValidationError('Bug report validation failed.', errors);
     }
 
-    const effectiveExpected = expected_result || data.expected_behavior || null;
-    const effectiveActual = actual_result || data.actual_behavior || null;
+    const rawExpected = expected_result !== undefined ? expected_result : data.expected_behavior;
+    const rawActual = actual_result !== undefined ? actual_result : data.actual_behavior;
 
     return {
         title: title ? title.trim() : undefined,
-        description: rawDesc ? rawDesc : undefined,
+        description: description !== undefined ? (rawDesc || undefined) : (isUpdate ? undefined : rawDesc),
         module: cleanModule,
         severity: cleanSeverity,
         status: cleanStatus,
-        steps_to_reproduce: steps_to_reproduce && typeof steps_to_reproduce === 'string' ? steps_to_reproduce.trim() : null,
-        expected_result: effectiveExpected && typeof effectiveExpected === 'string' ? effectiveExpected.trim() : null,
-        actual_result: effectiveActual && typeof effectiveActual === 'string' ? effectiveActual.trim() : null,
-        assigned_to: assigned_to && typeof assigned_to === 'string' ? assigned_to.trim() : null,
-        fix_details: fix_details && typeof fix_details === 'string' ? fix_details.trim() : null
+        steps_to_reproduce: steps_to_reproduce !== undefined
+            ? (steps_to_reproduce && typeof steps_to_reproduce === 'string' ? steps_to_reproduce.trim() : null)
+            : (isUpdate ? undefined : null),
+        expected_result: rawExpected !== undefined
+            ? (rawExpected && typeof rawExpected === 'string' ? rawExpected.trim() : null)
+            : (isUpdate ? undefined : null),
+        actual_result: rawActual !== undefined
+            ? (rawActual && typeof rawActual === 'string' ? rawActual.trim() : null)
+            : (isUpdate ? undefined : null),
+        assigned_to: assigned_to !== undefined
+            ? (assigned_to && typeof assigned_to === 'string' ? assigned_to.trim() : null)
+            : (isUpdate ? undefined : null),
+        fix_details: fix_details !== undefined
+            ? (fix_details && typeof fix_details === 'string' ? fix_details.trim() : null)
+            : (isUpdate ? undefined : null)
     };
 }
 
@@ -556,6 +611,126 @@ function calculateOverdueFine(dueDate, returnDate = new Date(), dailyRate = 5, g
     };
 }
 
+/**
+ * Validate FMEA Item Payload (TQM Q09)
+ */
+function validateFmeaInput(data, isUpdate = false) {
+    if (!data || typeof data !== 'object') {
+        throw new BadRequestError('Request body must be a valid JSON object.');
+    }
+    const errors = [];
+    const {
+        failure_mode, effect, cause, affected_module, process_name,
+        severity, occurrence, detection, mitigation,
+        new_severity, new_occurrence, new_detection, status
+    } = data;
+
+    if (!isUpdate || failure_mode !== undefined) {
+        if (!failure_mode || typeof failure_mode !== 'string' || failure_mode.trim().length < 3) {
+            errors.push({ field: 'failure_mode', message: 'Failure mode description (min 3 chars) is required.' });
+        }
+    }
+    if (!isUpdate || effect !== undefined) {
+        if (!effect || typeof effect !== 'string' || effect.trim().length < 3) {
+            errors.push({ field: 'effect', message: 'Effect of failure is required.' });
+        }
+    }
+    if (!isUpdate || cause !== undefined) {
+        if (!cause || typeof cause !== 'string' || cause.trim().length < 3) {
+            errors.push({ field: 'cause', message: 'Potential cause is required.' });
+        }
+    }
+    if (!isUpdate || affected_module !== undefined) {
+        if (!affected_module || typeof affected_module !== 'string' || !affected_module.trim()) {
+            errors.push({ field: 'affected_module', message: 'Affected module is required.' });
+        }
+    }
+
+    const parseRating = (val, name, defaultVal = null) => {
+        if (val === undefined || val === null || val === '') return defaultVal;
+        const n = Number(val);
+        if (!Number.isInteger(n) || n < 1 || n > 10) {
+            errors.push({ field: name, message: `${name} must be an integer between 1 and 10.` });
+            return null;
+        }
+        return n;
+    };
+
+    const s = parseRating(severity, 'severity', isUpdate ? undefined : 5);
+    const o = parseRating(occurrence, 'occurrence', isUpdate ? undefined : 5);
+    const d = parseRating(detection, 'detection', isUpdate ? undefined : 5);
+    const ns = parseRating(new_severity, 'new_severity', null);
+    const no = parseRating(new_occurrence, 'new_occurrence', null);
+    const nd = parseRating(new_detection, 'new_detection', null);
+
+    if (errors.length > 0) {
+        throw new ValidationError('FMEA validation failed.', errors);
+    }
+
+    return {
+        failure_mode: failure_mode ? failure_mode.trim() : undefined,
+        effect: effect ? effect.trim() : undefined,
+        cause: cause ? cause.trim() : undefined,
+        affected_module: affected_module ? affected_module.trim() : undefined,
+        process_name: process_name && typeof process_name === 'string' && process_name.trim() ? process_name.trim() : 'Core Operation',
+        severity: s,
+        occurrence: o,
+        detection: d,
+        mitigation: mitigation && typeof mitigation === 'string' ? mitigation.trim() : null,
+        new_severity: ns,
+        new_occurrence: no,
+        new_detection: nd,
+        status: status && typeof status === 'string' && status.trim() ? status.trim() : 'Open'
+    };
+}
+
+/**
+ * Validate Book Review Payload
+ */
+function validateReviewInput(data) {
+    if (!data || typeof data !== 'object') {
+        throw new BadRequestError('Request body must be a valid JSON object.');
+    }
+    const ratingNum = Number(data.rating);
+    if (!Number.isInteger(ratingNum) || ratingNum < 1 || ratingNum > 5) {
+        throw new ValidationError('Rating must be a whole number between 1 and 5.');
+    }
+    const rawText = data.review_text !== undefined ? data.review_text : data.comment;
+    const text = rawText && typeof rawText === 'string' && rawText.trim() ? rawText.trim().substring(0, 1000) : null;
+    return { rating: ratingNum, review_text: text };
+}
+
+/**
+ * Validate Library Settings Payload
+ */
+function validateSettingsInput(data) {
+    if (!data || typeof data !== 'object') {
+        throw new BadRequestError('Request body must be a valid JSON object.');
+    }
+    const errors = [];
+    const loanDays = Number(data.default_loan_days ?? 14);
+    const fineRate = Number(data.daily_fine_rate ?? 5);
+    const graceDays = Number(data.grace_period_days ?? 0);
+    const maxBooks = Number(data.max_books_per_student ?? 3);
+    const maxRenew = Number(data.max_renewals ?? 2);
+
+    if (!Number.isInteger(loanDays) || loanDays < 1 || loanDays > 90) errors.push({ field: 'default_loan_days', message: 'Loan duration must be 1–90 days.' });
+    if (isNaN(fineRate) || fineRate < 0 || fineRate > 500) errors.push({ field: 'daily_fine_rate', message: 'Daily fine rate must be 0–500.' });
+    if (!Number.isInteger(graceDays) || graceDays < 0 || graceDays > 30) errors.push({ field: 'grace_period_days', message: 'Grace period must be 0–30 days.' });
+    if (!Number.isInteger(maxBooks) || maxBooks < 1 || maxBooks > 20) errors.push({ field: 'max_books_per_student', message: 'Max books per student must be 1–20.' });
+    if (!Number.isInteger(maxRenew) || maxRenew < 0 || maxRenew > 10) errors.push({ field: 'max_renewals', message: 'Max renewals must be 0–10.' });
+
+    if (errors.length > 0) throw new ValidationError('Settings validation failed.', errors);
+
+    return {
+        default_loan_days: loanDays,
+        daily_fine_rate: Math.round(fineRate * 100) / 100,
+        grace_period_days: graceDays,
+        max_books_per_student: maxBooks,
+        max_renewals: maxRenew
+    };
+}
+
 module.exports = {
     validateId,
     validateIsbn,
@@ -565,6 +740,9 @@ module.exports = {
     validateStudentInput,
     validateIssueInput,
     validateBugInput,
+    validateFmeaInput,
+    validateReviewInput,
+    validateSettingsInput,
     calculateOverdueFine,
     normalizePhoneNumber,
     formatTitleCase,
